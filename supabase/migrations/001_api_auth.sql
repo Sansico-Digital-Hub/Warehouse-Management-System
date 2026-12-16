@@ -1,7 +1,7 @@
 -- ============================================================
--- 001_api_auth.sql
--- Auth + session support for the standalone API (M1).
--- Run after 000_main_query.sql on a plain PostgreSQL database.
+-- 001_api_auth.sql  (MERGED INTO 000_main_query.sql)
+-- Kept for reference only. The fresh-install script is now
+-- 000_main_query.sql, which already includes this file.
 -- ============================================================
 
 create extension if not exists "pgcrypto";
@@ -138,6 +138,8 @@ do $$
 begin
   if not exists (select 1 from pg_roles where rolname = 'wms_api') then
     create role wms_api login;
+  else
+    alter role wms_api login;
   end if;
 end
 $$;

@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { withUser } from '../db.js'
-import { authUser, requireAdmin, requireApproved, requireOperational } from '../auth/middleware.js'
+import { authUser, requireApproved, requireBarcodeAccess, requireBarcodeWrite } from '../auth/middleware.js'
 
 const partInput = z.object({
   part: z.string().trim().min(1),
@@ -32,7 +32,7 @@ export async function partRoutes(app: FastifyInstance): Promise<void> {
     return rows
   })
 
-  app.get('/api/barcode-data', { preHandler: requireOperational }, async (request) => {
+  app.get('/api/barcode-data', { preHandler: requireBarcodeAccess }, async (request) => {
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
       client.query(
@@ -44,7 +44,7 @@ export async function partRoutes(app: FastifyInstance): Promise<void> {
     return rows
   })
 
-  app.post('/api/barcode-data', { preHandler: requireAdmin }, async (request) => {
+  app.post('/api/barcode-data', { preHandler: requireBarcodeWrite }, async (request) => {
     const body = partInput.parse(request.body)
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
@@ -58,7 +58,7 @@ export async function partRoutes(app: FastifyInstance): Promise<void> {
     return rows[0]
   })
 
-  app.put('/api/barcode-data', { preHandler: requireAdmin }, async (request) => {
+  app.put('/api/barcode-data', { preHandler: requireBarcodeWrite }, async (request) => {
     const body = partInput.parse(request.body)
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
@@ -76,7 +76,7 @@ export async function partRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch(
     '/api/barcode-data/needs-md',
-    { preHandler: requireAdmin },
+    { preHandler: requireBarcodeWrite },
     async (request, reply) => {
       const body = needsMdBody.parse(request.body)
       const user = authUser(request)
@@ -94,7 +94,7 @@ export async function partRoutes(app: FastifyInstance): Promise<void> {
 
   app.post(
     '/api/barcode-data/delete',
-    { preHandler: requireAdmin },
+    { preHandler: requireBarcodeWrite },
     async (request, reply) => {
       const body = partBody.parse(request.body)
       const user = authUser(request)
@@ -107,7 +107,7 @@ export async function partRoutes(app: FastifyInstance): Promise<void> {
 
   app.post(
     '/api/barcode-data/upsert',
-    { preHandler: requireAdmin },
+    { preHandler: requireBarcodeWrite },
     async (request) => {
       const body = upsertBody.parse(request.body)
       if (body.rows.length === 0) return { count: 0 }

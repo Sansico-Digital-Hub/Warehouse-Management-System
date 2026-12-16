@@ -102,11 +102,26 @@ describe('API route integration & role matrix', () => {
     })
     expect(labelRpc.statusCode).toBe(200)
 
+    const barcodeRead = await app.inject({
+      method: 'GET',
+      url: '/api/barcode-data',
+      headers: { cookie: adminPcCookie },
+    })
+    expect(barcodeRead.statusCode).toBe(200)
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ part: 'HCW15-JA10' }] })
+    const barcodeWrite = await app.inject({
+      method: 'POST',
+      url: '/api/barcode-data',
+      headers: { cookie: adminPcCookie },
+      payload: { part: 'HCW15-JA10', description: 'Part', qty: 10 },
+    })
+    expect(barcodeWrite.statusCode).toBe(200)
+
     for (const blocked of [
       { method: 'GET' as const, url: '/api/items/all' },
       { method: 'GET' as const, url: '/api/locators' },
       { method: 'GET' as const, url: '/api/logs/rows' },
-      { method: 'GET' as const, url: '/api/barcode-data' },
       { method: 'GET' as const, url: '/api/profiles' },
       { method: 'POST' as const, url: '/api/rpc/scan_item' },
     ]) {

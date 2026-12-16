@@ -154,14 +154,7 @@ export default function App() {
                 }
               />
               <Route path="/admin/pengguna" element={<LocalRedirect to="/admin/users" />} />
-              <Route
-                path="/admin/update-data"
-                element={
-                  <ProtectedRoute superAdminOnly>
-                    <UpdateDataPage />
-                  </ProtectedRoute>
-                }
-              />
+              <Route path="/admin/update-data" element={<UpdateDataPage />} />
             </Route>
 
             {/* Fallback */}

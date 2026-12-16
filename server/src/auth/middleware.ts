@@ -58,10 +58,14 @@ export function requireRole(...roles: string[]) {
 export const OPERATIONAL_ROLES = ['staff', 'user-desktop', 'admin', 'super-admin'] as const
 export const LABEL_ROLES = ['admin-pc', 'admin', 'super-admin'] as const
 export const ADMIN_ROLES = ['admin', 'super-admin'] as const
+export const BARCODE_ROLES = ['staff', 'user-desktop', 'admin', 'admin-pc', 'super-admin'] as const
+export const BARCODE_WRITE_ROLES = ['admin', 'admin-pc', 'super-admin'] as const
 
 export const requireOperational = requireRole(...OPERATIONAL_ROLES)
 export const requireLabelsAccess = requireRole(...LABEL_ROLES)
 export const requireAdmin = requireRole(...ADMIN_ROLES)
+export const requireBarcodeAccess = requireRole(...BARCODE_ROLES)
+export const requireBarcodeWrite = requireRole(...BARCODE_WRITE_ROLES)
 
 export function authUser(request: FastifyRequest): AuthUser {
   if (!request.authUser) throw new ApiError(401, 'Unauthorized')

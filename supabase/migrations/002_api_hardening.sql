@@ -1,7 +1,7 @@
 -- ============================================================
--- 002_api_hardening.sql
--- Audit logging + least-privilege write hardening (M6).
--- Run after 000_main_query.sql and 001_api_auth.sql.
+-- 002_api_hardening.sql  (MERGED INTO 000_main_query.sql)
+-- Kept for reference only. The fresh-install script is now
+-- 000_main_query.sql, which already includes this file.
 -- ============================================================
 
 -- ─── Admin audit log (password resets, role edits, force logout) ───

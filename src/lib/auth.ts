@@ -37,7 +37,7 @@ export function describeAuthError(error: unknown): string {
     return 'Your account is not approved yet. Wait for admin approval.'
   }
   if (lower.includes('invalid login credentials') || code === 'INVALID_CREDENTIALS') {
-    return 'Invalid name, NIK, or password.'
+    return 'Invalid NIK or password.'
   }
   return message || 'Authentication failed.'
 }

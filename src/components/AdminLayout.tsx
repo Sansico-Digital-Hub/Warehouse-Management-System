@@ -58,6 +58,15 @@ const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     activeClass: 'bg-red-100 text-red-800',
     hoverClass: 'hover:bg-red-50 hover:text-red-800',
   },
+  {
+    to: '/admin/update-data',
+    label: 'Update Data',
+    icon: 'database',
+    end: false,
+    iconClass: 'text-amber-600',
+    activeClass: 'bg-amber-100 text-amber-800',
+    hoverClass: 'hover:bg-amber-50 hover:text-amber-800',
+  },
 ]
 
 const SUPER_ADMIN_NAV_ITEMS: AdminNavItem[] = [
@@ -153,6 +162,15 @@ const ADMIN_PC_NAV_ITEMS: AdminNavItem[] = [
     iconClass: 'text-rose-600',
     activeClass: 'bg-rose-100 text-rose-800',
     hoverClass: 'hover:bg-rose-50 hover:text-rose-800',
+  },
+  {
+    to: '/admin/update-data',
+    label: 'Update Data',
+    icon: 'database',
+    end: false,
+    iconClass: 'text-amber-600',
+    activeClass: 'bg-amber-100 text-amber-800',
+    hoverClass: 'hover:bg-amber-50 hover:text-amber-800',
   },
 ]
 

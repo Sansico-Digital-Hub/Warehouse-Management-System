@@ -13,7 +13,6 @@ export function LoginPage() {
   const location = useLocation()
   const { session, user, signIn } = useAuth()
 
-  const [name, setName] = useState('')
   const [nik, setNik] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -69,7 +68,7 @@ export function LoginPage() {
     event.preventDefault()
     if (lockoutRemaining > 0 || isLoading) return
 
-    if (!name.trim() || !nik.trim() || !password) {
+    if (!nik.trim() || !password) {
       setErrorMessage('Please fill in all fields')
       return
     }
@@ -78,7 +77,7 @@ export function LoginPage() {
     setErrorMessage(null)
 
     try {
-      const profile = await signIn(name, nik, password)
+      const profile = await signIn(nik, password)
       navigate(
         fromPath ||
           (profile.isAdminPc
@@ -127,20 +126,6 @@ export function LoginPage() {
         )}
 
         <form onSubmit={handleSubmit} className="mt-6 w-full space-y-4 text-left">
-          <div>
-            <label className="text-xs font-semibold text-[#475569] block mb-1">Name</label>
-            <input
-              type="text"
-              className="w-full h-11 px-3.5 bg-white border border-[#CBD5E1] rounded-xl text-sm font-medium text-[#0F172A] focus:outline-none focus:border-[#1E3A8A] focus:ring-1 focus:ring-[#1E3A8A]"
-              placeholder="Name"
-              autoComplete="name"
-              autoCapitalize="words"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              disabled={isLoading || lockoutRemaining > 0}
-            />
-          </div>
-
           <div>
             <label className="text-xs font-semibold text-[#475569] block mb-1">NIK</label>
             <input

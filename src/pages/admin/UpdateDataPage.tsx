@@ -352,7 +352,7 @@ export function UpdateDataPage() {
         <div className="flex items-center gap-3">
           <h2 className="text-xl font-semibold text-slate-900">Update Data</h2>
           <span className="rounded bg-fuchsia-100 px-2.5 py-0.5 text-[11px] font-bold text-fuchsia-700">
-            SUPER-ADMIN
+            ADMIN
           </span>
         </div>
         <div className="flex flex-wrap items-center gap-2">

@@ -15,13 +15,11 @@
 
 ## 2. Inisialisasi Schema Target PostgreSQL 16 (M1 & M6)
 
-Jalankan secara berurutan pada database target (`wms`):
-1. `supabase/migrations/000_main_query.sql`
-2. `supabase/migrations/001_api_auth.sql`
-3. `supabase/migrations/002_api_hardening.sql`
-4. Set password role `wms_api`:
+Jalankan satu file pada database target (`wms`):
+1. `supabase/migrations/000_main_query.sql` (sudah mencakup auth API, hardening, dan akses Update Data)
+2. Set password role `wms_api`:
    ```sql
-   alter role wms_api password '<STRONG_WMS_API_PASSWORD>';
+   alter role wms_api with login password '<STRONG_WMS_API_PASSWORD>';
    ```
 
 ## 3. Migrasi Data & Verifikasi Parity (M4)

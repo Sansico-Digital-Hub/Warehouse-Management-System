@@ -35,7 +35,7 @@ export function ConfigNoticePage() {
           <ol className="list-decimal list-inside space-y-1 text-[11px]">
             <li>Run the API server: <code className="font-mono">cd server &amp;&amp; npm run dev</code>.</li>
             <li>Set <strong>DATABASE_URL</strong> and <strong>AUTH_JWT_SECRET</strong> in <strong>server/.env</strong>.</li>
-            <li>Apply <strong>000_main_query.sql</strong> then <strong>001_api_auth.sql</strong> to PostgreSQL.</li>
+            <li>Apply <strong>000_main_query.sql</strong> to PostgreSQL (includes auth API setup).</li>
             <li>Keep <strong>VITE_API_URL</strong> empty for same-origin or set it to your API host.</li>
             <li>Restart <code>npm run dev</code> after editing .env.</li>
           </ol>

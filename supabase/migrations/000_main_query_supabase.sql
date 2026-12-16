@@ -293,10 +293,26 @@ as $$
   );
 $$;
 
+create or replace function public.is_parts_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles p
+    where p.id = auth.uid() and p.approved = true
+      and p.role in ('admin', 'admin-pc', 'super-admin')
+  );
+$$;
+
 revoke all on function public.is_approved() from anon;
 revoke all on function public.is_admin() from anon;
+revoke all on function public.is_parts_admin() from anon;
 grant execute on function public.is_approved() to authenticated;
 grant execute on function public.is_admin() to authenticated;
+grant execute on function public.is_parts_admin() to authenticated;
 
 -- ─── Replace "any authenticated" policies ───────────────────
 
@@ -2269,7 +2285,7 @@ create policy parts_master_read on public.parts_master
 
 drop policy if exists parts_master_admin_write on public.parts_master;
 create policy parts_master_admin_write on public.parts_master
-  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+  for all to authenticated using (public.is_parts_admin()) with check (public.is_parts_admin());
 
 drop policy if exists inventory_lot_read on public.inventory_lot;
 create policy inventory_lot_read on public.inventory_lot

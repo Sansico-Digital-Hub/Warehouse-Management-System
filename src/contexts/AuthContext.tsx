@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from 'react'
 import { http } from '../lib/http'
-import { normalizeName, normalizeNik } from '../lib/auth'
+import { normalizeNik } from '../lib/auth'
 
 export interface AuthUser {
   id: string
@@ -47,7 +47,7 @@ interface AuthContextValue {
   user: AuthUser | null
   profile: UserProfile | null
   refreshProfile: () => Promise<UserProfile | null>
-  signIn: (name: string, nik: string, password: string) => Promise<AuthUser>
+  signIn: (nik: string, password: string) => Promise<AuthUser>
   signUp: (name: string, nik: string, password: string) => Promise<SignUpResult>
   signOut: () => Promise<void>
 }
@@ -144,34 +144,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [applyUser, clear])
 
   const signIn = useCallback(
-    async (name: string, nik: string, password: string): Promise<AuthUser> => {
-      const cleanName = name.trim()
+    async (nik: string, password: string): Promise<AuthUser> => {
       const cleanNik = normalizeNik(nik)
 
-      if (!cleanName || !cleanNik || !password) {
-        throw new Error('Name, NIK, and password are required')
+      if (!cleanNik || !password) {
+        throw new Error('NIK and password are required')
       }
 
       const data = await http.authPost<{ user: ApiUser }>('/api/auth/login', {
-        name: cleanName,
         nik: cleanNik,
         password,
       })
 
       const signedIn = authUserFromApi(data.user)
-      if (!signedIn) throw new Error('Invalid name, NIK, or password')
-
-      const serverName = normalizeName(data.user.name)
-      if (serverName !== normalizeName(cleanName)) {
-        await http.post<void>('/api/auth/logout', {}).catch(() => undefined)
-        clear()
-        throw new Error('Invalid name, NIK, or password')
-      }
+      if (!signedIn) throw new Error('Invalid NIK or password')
 
       applyUser(data.user)
       return signedIn
     },
-    [applyUser, clear]
+    [applyUser]
   )
 
   const signUp = useCallback(

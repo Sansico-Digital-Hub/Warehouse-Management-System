@@ -43,7 +43,6 @@ interface ProfileRow {
 }
 
 const loginSchema = z.object({
-  name: z.string().trim().min(1, 'Name wajib diisi'),
   nik: z.string().trim().min(1, 'NIK wajib diisi'),
   password: z.string().min(1, 'Password wajib diisi'),
 })
@@ -72,10 +71,6 @@ const createUserSchema = z.object({
 
 function normalizeNik(value: string): string {
   return value.trim().replace(/\s+/g, '').toLowerCase()
-}
-
-function normalizeName(value: string): string {
-  return value.trim().replace(/\s+/g, ' ').toLowerCase()
 }
 
 function publicUser(row: CredentialRow | ProfileRow) {
@@ -157,7 +152,6 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/login', async (request, reply) => {
     const body = loginSchema.parse(request.body)
     const nik = normalizeNik(body.nik)
-    const name = normalizeName(body.name)
     const identifier = `${nik}|${request.ip}`
 
     if ((await countRecentFailures(identifier)) >= config.loginMaxFailures) {
@@ -169,14 +163,14 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     }
 
     const credentials = await getCredentials(nik)
-    if (!credentials || normalizeName(credentials.name) !== name) {
+    if (!credentials) {
       await recordAttempt(identifier, false)
-      throw new ApiError(401, 'Invalid name, NIK, or password.', 'INVALID_CREDENTIALS')
+      throw new ApiError(401, 'Invalid NIK or password.', 'INVALID_CREDENTIALS')
     }
 
     if (!(await verifyPassword(body.password, credentials.password_hash))) {
       await recordAttempt(identifier, false)
-      throw new ApiError(401, 'Invalid name, NIK, or password.', 'INVALID_CREDENTIALS')
+      throw new ApiError(401, 'Invalid NIK or password.', 'INVALID_CREDENTIALS')
     }
 
     if (!credentials.approved) {

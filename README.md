@@ -19,10 +19,13 @@ A mobile-first web app for warehouse teams to scan and track item locations. Eac
 
 ```bash
 npm install
+npm --prefix server install
 cp .env.example .env
+cp server/.env.example server/.env
 cp .env.admin.example .env.admin
-# Fill in both env files, then create users.json
-npm run dev
+# Fill in server/.env (DATABASE_URL, AUTH_JWT_SECRET), then create users.json
+npm --prefix server run dev   # API on :8787
+npm run dev                  # frontend (separate terminal)
 ```
 
 ## Environment Variables
@@ -31,9 +34,8 @@ npm run dev
 
 | Variable | Description |
 |---|---|
-| `VITE_SUPABASE_URL` | Your Supabase project URL |
-| `VITE_SUPABASE_ANON_KEY` | Supabase anon/public key (safe in frontend) |
-| `VITE_AUTH_EMAIL_DOMAIN` | Domain untuk email internal `<NIK>@domain` yang dibuat otomatis Supabase Auth; tidak diminta ke user, e.g. `warehouse.local` |
+| `VITE_API_URL` | API base URL. Leave empty for same-origin (`/api` proxied by Vite/Nginx) |
+| `VITE_AUTH_EMAIL_DOMAIN` | Domain untuk email internal `<NIK>@domain`; tidak diminta ke user, e.g. `warehouse.local` |
 | `VITE_PRINT_AGENT_URL` | Legacy — jalur agent lokal, sekarang tidak dipakai tombol cetak utama |
 | `VITE_PRINT_AGENT_TOKEN` | Legacy — token opsional agent lokal |
 | `VITE_LABEL_STATION_CODE` | Override opsional kode station 6 karakter untuk Unique; kalau kosong dibuat random sekali dan disimpan di browser |
@@ -42,12 +44,23 @@ npm run dev
 
 | Variable | Description |
 |---|---|
-| `SUPABASE_URL` | Same Supabase project URL |
-| `SUPABASE_SERVICE_ROLE_KEY` | Service role key — **never** put this in `.env` |
-| `WAREHOUSE_PASSWORD` | The one shared password for every user |
-| `AUTH_EMAIL_DOMAIN` | Harus sama dengan `VITE_AUTH_EMAIL_DOMAIN` untuk email internal dari NIK |
+| `API_URL` | Base URL API, e.g. `http://127.0.0.1:8787` |
+| `SUPERADMIN_NIK` | NIK akun super-admin untuk login script |
+| `SUPERADMIN_PASSWORD` | Password akun super-admin |
+| `WAREHOUSE_PASSWORD` | The one shared password for every provisioned user |
 
 > The shared password is only used by the provisioning script and is never bundled into the frontend. Self-registered users choose their own password.
+
+### `server/.env` (API only, never shipped)
+
+| Variable | Description |
+|---|---|
+| `DATABASE_URL` | `postgres://wms_api:<password>@localhost:5432/wms` |
+| `AUTH_JWT_SECRET` | Long random string for signing access tokens |
+| `PORT` | API port (default `8787`) |
+| `NODE_ENV` | `development` or `production` |
+| `COOKIE_SECURE` | Set `true` behind HTTPS |
+| `AUTH_EMAIL_DOMAIN` | Internal email domain, must match `VITE_AUTH_EMAIL_DOMAIN` |
 
 ### Access control (database-authoritative)
 
@@ -62,10 +75,10 @@ If an admin account was created via `/daftar` instead of the script, bootstrap i
 update public.profiles set role = 'admin', approved = true where nik = 'MG057';
 ```
 
-## Supabase Manual Steps
+## Legacy Supabase Setup (optional)
 
 1. Create a Supabase project at [supabase.com](https://supabase.com).
-2. In **SQL Editor**, run `supabase/migrations/000_main_query_supabase.sql` once on the empty project. It is the single fresh-install script: it covers migrations 001–020 and seeds the default accounts (`SUPERADMIN`/`superadmin123`, `ADMIN`/`admin123`, `USER`/`user123`). For plain PostgreSQL use `000_main_query.sql` the same way. `dataDummy.sql` is optional demo data only.
+2. In **SQL Editor**, run `supabase/migrations/000_main_query_supabase.sql` once on the empty project. It is the single fresh-install script: it covers migrations 001–020 and seeds the default accounts (`SUPERADMIN`/`superadmin123`, `ADMIN`/`admin123`, `USER`/`user123`). For plain PostgreSQL run **only** `000_main_query.sql`; it now also includes the API auth/session, audit-hardening, and Update Data access setup. `dataDummy.sql` is optional demo data only.
 3. **Authentication → Providers → Email**: turn **Enable Email Signup** ON so `/daftar` can create accounts.
 4. **Authentication → Settings**: turn **Confirm email** OFF so new users are signed in immediately.
 5. Copy Project URL and anon public key into `.env` (**Project Settings → API**).
@@ -74,7 +87,7 @@ update public.profiles set role = 'admin', approved = true where nik = 'MG057';
 
 ## Create User Accounts
 
-New employees register themselves at `/daftar` with **name, NIK, and password** — no email field, `users.json`, or redeploy needed. Supabase Auth still stores a hidden internal email `<NIK>@<AUTH_EMAIL_DOMAIN>`; no real inbox is needed when **Confirm email** is OFF. The signup trigger creates a `profiles` row with `approved = false`, `role = 'staff'`. An admin must approve them at `/admin/pengguna` before the app shows any data. Admin rights come only from the database.
+New employees register themselves at `/daftar` with **name, NIK, and password**. The API stores a hidden internal email `<NIK>@<AUTH_EMAIL_DOMAIN>` in `public.users`, so no real inbox is needed. The signup creates a `profiles` row with `approved = false`, `role = 'staff'`. An admin must approve them at `/admin/pengguna` before the app shows any data. Admin rights come only from the database. Login uses **NIK + password**; the name is only used at signup.
 
 Bulk provisioning with the shared password is optional:
 

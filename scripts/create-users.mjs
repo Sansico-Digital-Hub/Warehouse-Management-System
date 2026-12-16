@@ -25,8 +25,6 @@ const apiUrl = (env.API_URL || process.env.API_URL || 'http://127.0.0.1:8787')
   .replace(/\/+$/, '')
 const superAdminNik =
   env.SUPERADMIN_NIK || process.env.SUPERADMIN_NIK || 'SUPERADMIN'
-const superAdminName =
-  env.SUPERADMIN_NAME || process.env.SUPERADMIN_NAME || 'SuperAdmin'
 const superAdminPassword =
   env.SUPERADMIN_PASSWORD || process.env.SUPERADMIN_PASSWORD
 const password = env.WAREHOUSE_PASSWORD || process.env.WAREHOUSE_PASSWORD
@@ -35,7 +33,6 @@ if (!superAdminPassword || !password) {
   console.error('Lengkapi .env.admin:')
   console.error('API_URL=http://127.0.0.1:8787')
   console.error('SUPERADMIN_NIK=SUPERADMIN')
-  console.error('SUPERADMIN_NAME=SuperAdmin')
   console.error('SUPERADMIN_PASSWORD=password-super-admin')
   console.error('WAREHOUSE_PASSWORD=password-bersama-semua-user')
   process.exit(1)
@@ -145,7 +142,6 @@ async function run() {
   await api('/api/auth/login', {
     method: 'POST',
     body: JSON.stringify({
-      name: superAdminName,
       nik: superAdminNik,
       password: superAdminPassword,
     }),

@@ -50,7 +50,7 @@
 **S2. Tulis tabel langsung oleh user approved (TERMITIGASI SEBAGIAN DI `002_api_hardening.sql`)**
 - [002_api_hardening.sql](supabase/migrations/002_api_hardening.sql) mencabut hak `INSERT`, `UPDATE`, `DELETE` langsung dari role `authenticated` pada tabel `users`, `outbound_transactions`, `item_relocations`, `trx_current`, `out_prepare`, `throw_allocation`, `log_entry`, `log_archive`, `output_archive`, `labels`, `inventory_lot`, dan `scan_pending` (serta `DELETE` pada `items`/`locators` dan `INSERT/DELETE` pada `profiles`).
 - Akses tulis yang masih dipertahankan (karena dipakai route API di `server/src/routes/`) hanya `items` (`UPDATE` qty/soft-delete), `locators` (`INSERT/UPDATE`), `parts_master` (`INSERT/UPDATE/DELETE`), dan `profiles` (`UPDATE` `must_change_password`), yang tetap dijaga RLS dan middleware role API.
-- **Catatan:** Pastikan `002_api_hardening.sql` sudah dijalankan di PostgreSQL target (otomatis terpasang pada inisialisasi `docker-compose.yml`).
+- **Catatan:** Isi `002_api_hardening.sql` sudah digabung ke `000_main_query.sql`; jalankan file utama itu di PostgreSQL target (otomatis terpasang pada inisialisasi `docker-compose.yml`).
 
 ### TINGGI
 
@@ -95,7 +95,7 @@
 ### P0 — Saat Cutover (Wajib sebelum go-live)
 1. Jalankan `git rm --cached .env .env.admin users.json` dan bersihkan history bila repo pernah/akan dibagikan.
 2. Rotasi seluruh kredensial Supabase, password `wms_api`, `AUTH_JWT_SECRET`, dan password akun warehouse default.
-3. Jalankan `000_main_query.sql`, `001_api_auth.sql`, `002_api_hardening.sql`, serta `scripts/migrate-supabase-to-pg.mjs --migrate` pada PostgreSQL produksi.
+3. Jalankan `000_main_query.sql` (sudah mencakup auth API dan hardening), lalu `scripts/migrate-supabase-to-pg.mjs --migrate` pada PostgreSQL produksi.
 
 ### P1 — Authorization & Transaksi
 4. Batasi penetapan/perubahan role `super-admin` di `admin_set_user` (`000_main_query.sql`) dan `PATCH /api/profiles/:id` agar hanya bisa dilakukan oleh `super-admin` (tutup S3).

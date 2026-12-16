@@ -2,8 +2,16 @@
 -- 000_main_query.sql
 -- Warehouse Management System — Complete Database Schema
 -- Plain PostgreSQL version (without Supabase-specific features)
--- Run once on an empty database (fresh install).
--- Covers migrations 001-020 (sanitized for plain PostgreSQL) + default account seeds.
+-- Run ONCE on a database. This single file now includes:
+--   - schema 001-020 (sanitized for plain PostgreSQL)
+--   - API auth/session support (formerly 001_api_auth.sql)
+--   - API hardening + audit log (formerly 002_api_hardening.sql)
+--   - Update Data access for admin/admin-pc/super-admin
+--     (formerly 003_update_data_admin_access.sql)
+--   - default account seeds
+--
+-- IMPORTANT: after running this file, set the API role password once:
+--   alter role wms_api with login password 'your-strong-password';
 --
 -- Changes from the Supabase version:
 --   - auth.users  -> public.users  (custom auth table)
@@ -85,6 +93,23 @@ create table if not exists public.items (
   updated_at  timestamptz not null default now(),
   deleted_at  timestamptz
 );
+
+-- Older databases may already have public.items without the newer columns.
+-- Add them up front so re-running this combined script is safe, because the
+-- indexes below reference status/md_date/deleted_at before the later ALTERs.
+alter table public.items
+  add column if not exists is_manual boolean not null default false,
+  add column if not exists md_date date,
+  add column if not exists user_nik text,
+  add column if not exists user_name text,
+  add column if not exists status text not null default 'in_storage'
+    check (status in ('in_storage', 'dispatched', 'transferred')),
+  add column if not exists dispatched_at timestamptz,
+  add column if not exists dispatched_by text,
+  add column if not exists dispatch_note text,
+  add column if not exists keterangan text,
+  add column if not exists throw_reason text,
+  add column if not exists deleted_at timestamptz;
 
 -- One Part Number = one QR code: stock is aggregated per (locator, item).
 drop index if exists public.uq_items_unique_id_active;
@@ -312,6 +337,21 @@ as $$
     where p.id = public.current_user_id() and p.approved = true and p.role = 'admin'
   );
 $$;
+
+create or replace function public.is_parts_admin()
+returns boolean
+language sql stable security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles p
+    where p.id = public.current_user_id() and p.approved = true
+      and p.role in ('admin', 'admin-pc', 'super-admin')
+  );
+$$;
+
+revoke all on function public.is_parts_admin() from anon, public;
+grant execute on function public.is_parts_admin() to authenticated;
 
 create or replace function public.guard_profile_update()
 returns trigger
@@ -1945,7 +1985,7 @@ create policy parts_master_read on public.parts_master
 
 drop policy if exists parts_master_admin_write on public.parts_master;
 create policy parts_master_admin_write on public.parts_master
-  for all to authenticated using (public.is_admin()) with check (public.is_admin());
+  for all to authenticated using (public.is_parts_admin()) with check (public.is_parts_admin());
 
 drop policy if exists inventory_lot_read on public.inventory_lot;
 create policy inventory_lot_read on public.inventory_lot
@@ -4031,3 +4071,280 @@ from public.users u
 join public.profiles p on p.id = u.id
 where u.email in ('superadmin@warehouse.local', 'admin@warehouse.local', 'user@warehouse.local')
 order by p.role;
+
+
+-- ============================================================
+-- SOURCE: 001_api_auth.sql (merged)
+-- Auth + session support for the standalone API.
+-- ============================================================
+
+create extension if not exists "pgcrypto";
+
+-- ─── profiles: forced password change ────────────────────────
+alter table public.profiles
+  add column if not exists must_change_password boolean not null default false;
+
+-- ─── auth_sessions: refresh tokens (hashed) ──────────────────
+create table if not exists public.auth_sessions (
+  id          uuid        primary key default gen_random_uuid(),
+  user_id     uuid        not null references public.users(id) on delete cascade,
+  token_hash  text        not null unique,
+  created_at  timestamptz not null default now(),
+  expires_at  timestamptz not null,
+  revoked_at  timestamptz,
+  user_agent  text,
+  ip          inet
+);
+
+create index if not exists idx_auth_sessions_user
+  on public.auth_sessions (user_id)
+  where revoked_at is null;
+
+create index if not exists idx_auth_sessions_expiry
+  on public.auth_sessions (expires_at)
+  where revoked_at is null;
+
+-- ─── login_attempts: server-side rate limiting ───────────────
+create table if not exists public.login_attempts (
+  id          uuid        primary key default gen_random_uuid(),
+  identifier  text        not null,
+  succeeded   boolean     not null default false,
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists idx_login_attempts_lookup
+  on public.login_attempts (identifier, created_at desc);
+
+-- ─── API credential lookup (owner privileges, bypass RLS) ────
+create or replace function public.api_get_credentials(p_nik text)
+returns table (
+  user_id               uuid,
+  email                 text,
+  password_hash         text,
+  name                  text,
+  nik                   text,
+  role                  text,
+  approved              boolean,
+  must_change_password  boolean
+)
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select
+    u.id,
+    u.email,
+    u.password_hash,
+    p.name,
+    p.nik,
+    p.role,
+    p.approved,
+    p.must_change_password
+  from public.users u
+  join public.profiles p on p.id = u.id
+  where lower(p.nik) = lower(trim(p_nik))
+  limit 1;
+$$;
+
+revoke all on function public.api_get_credentials(text) from public, anon, authenticated;
+
+-- ─── API helpers (owner privileges) ──────────────────────────
+create or replace function public.api_set_password_hash(p_user_id uuid, p_hash text)
+returns void
+language sql
+security definer
+set search_path = public
+as $$
+  update public.users
+     set password_hash = p_hash
+   where id = p_user_id;
+$$;
+
+create or replace function public.api_register_user(
+  p_email          text,
+  p_password_hash  text,
+  p_name           text,
+  p_nik            text
+)
+returns uuid
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_user_id uuid;
+begin
+  insert into public.users (email, password_hash)
+  values (lower(trim(p_email)), p_password_hash)
+  returning id into v_user_id;
+
+  insert into public.profiles (id, name, nik, role, approved)
+  values (v_user_id, trim(p_name), trim(p_nik), 'staff', false);
+
+  return v_user_id;
+end;
+$$;
+
+create or replace function public.api_reset_password(p_user_id uuid, p_hash text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  update public.users
+     set password_hash = p_hash
+   where id = p_user_id;
+
+  update public.profiles
+     set must_change_password = true
+   where id = p_user_id;
+end;
+$$;
+
+revoke all on function public.api_set_password_hash(uuid, text) from public, anon, authenticated;
+revoke all on function public.api_register_user(text, text, text, text) from public, anon, authenticated;
+revoke all on function public.api_reset_password(uuid, text) from public, anon, authenticated;
+
+-- ─── API database role ───────────────────────────────────────
+do $$
+begin
+  if not exists (select 1 from pg_roles where rolname = 'wms_api') then
+    create role wms_api login;
+  else
+    alter role wms_api login;
+  end if;
+end
+$$;
+
+grant authenticated to wms_api;
+grant usage on schema public to wms_api;
+
+grant select, insert, update, delete on public.auth_sessions to wms_api;
+grant select, insert, update, delete on public.login_attempts to wms_api;
+
+grant execute on function public.api_get_credentials(text) to wms_api;
+grant execute on function public.api_set_password_hash(uuid, text) to wms_api;
+grant execute on function public.api_register_user(text, text, text, text) to wms_api;
+grant execute on function public.api_reset_password(uuid, text) to wms_api;
+
+-- Session/internal tables are not exposed to normal users.
+revoke all on public.auth_sessions from public, anon, authenticated;
+revoke all on public.login_attempts from public, anon, authenticated;
+
+-- Set the API role password once, outside this script:
+--   alter role wms_api with login password 'your-strong-password';
+
+
+-- ============================================================
+-- SOURCE: 002_api_hardening.sql (merged)
+-- Audit logging + least-privilege write hardening.
+-- ============================================================
+
+-- ─── Admin audit log (password resets, role edits, force logout) ───
+create table if not exists public.admin_audit_log (
+  id          uuid        primary key default gen_random_uuid(),
+  actor_id    uuid        not null references public.users(id) on delete cascade,
+  action      text        not null,
+  target_id   uuid,
+  metadata    jsonb       not null default '{}'::jsonb,
+  ip          inet,
+  created_at  timestamptz not null default now()
+);
+
+create index if not exists idx_admin_audit_log_created_at
+  on public.admin_audit_log (created_at desc);
+
+create index if not exists idx_admin_audit_log_target
+  on public.admin_audit_log (target_id, created_at desc);
+
+create or replace function public.api_write_audit_log(
+  p_actor_id  uuid,
+  p_action    text,
+  p_target_id uuid default null,
+  p_metadata  jsonb default '{}'::jsonb,
+  p_ip        text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_ip inet;
+begin
+  if p_ip is not null and trim(p_ip) <> '' then
+    begin
+      v_ip := trim(p_ip)::inet;
+    exception when others then
+      v_ip := null;
+    end;
+  end if;
+
+  insert into public.admin_audit_log (actor_id, action, target_id, metadata, ip)
+  values (p_actor_id, trim(p_action), p_target_id, coalesce(p_metadata, '{}'::jsonb), v_ip);
+end;
+$$;
+
+revoke all on table public.admin_audit_log from public, anon, authenticated;
+grant select on table public.admin_audit_log to wms_api;
+
+revoke all on function public.api_write_audit_log(uuid, text, uuid, jsonb, text) from public, anon, authenticated;
+grant execute on function public.api_write_audit_log(uuid, text, uuid, jsonb, text) to wms_api;
+
+-- ─── Revoke unnecessary direct writes from authenticated ───────
+-- All mutations on ledger/archive/pending/label tables must go through
+-- validated SECURITY DEFINER RPCs or wms_api helpers.
+revoke insert, update, delete on table public.users from public, anon, authenticated;
+revoke insert, update, delete on table public.outbound_transactions from public, anon, authenticated;
+revoke insert, update, delete on table public.item_relocations from public, anon, authenticated;
+revoke insert, update, delete on table public.trx_current from public, anon, authenticated;
+revoke insert, update, delete on table public.out_prepare from public, anon, authenticated;
+revoke insert, update, delete on table public.throw_allocation from public, anon, authenticated;
+revoke insert, update, delete on table public.log_entry from public, anon, authenticated;
+revoke insert, update, delete on table public.log_archive from public, anon, authenticated;
+revoke insert, update, delete on table public.output_archive from public, anon, authenticated;
+revoke insert, update, delete on table public.labels from public, anon, authenticated;
+revoke insert, update, delete on table public.inventory_lot from public, anon, authenticated;
+revoke insert, update, delete on table public.scan_pending from public, anon, authenticated;
+
+-- Direct table access still used by API routes (guarded by RLS + route middleware):
+--   items (select, update for qty/soft-delete/restore)
+--   locators (select, insert, update)
+--   parts_master (select, insert, update, delete)
+--   profiles (select, update own must_change_password)
+revoke delete on table public.items from public, anon, authenticated;
+revoke delete on table public.locators from public, anon, authenticated;
+revoke insert, delete on table public.profiles from public, anon, authenticated;
+
+
+-- ============================================================
+-- SOURCE: 003_update_data_admin_access.sql (merged)
+-- Allow admin, admin-pc, and super-admin to write parts_master
+-- (the Update Data page).
+-- ============================================================
+
+create or replace function public.is_parts_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1 from public.profiles p
+    where p.id = public.current_user_id()
+      and p.approved = true
+      and p.role in ('admin', 'admin-pc', 'super-admin')
+  );
+$$;
+
+revoke all on function public.is_parts_admin() from anon, public;
+grant execute on function public.is_parts_admin() to authenticated;
+
+drop policy if exists parts_master_admin_write on public.parts_master;
+create policy parts_master_admin_write on public.parts_master
+  for all to authenticated
+  using (public.is_parts_admin())
+  with check (public.is_parts_admin());
