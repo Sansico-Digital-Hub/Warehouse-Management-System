@@ -1,4 +1,11 @@
-import { useEffect, useState, useMemo, useCallback } from 'react'
+import {
+  useEffect,
+  useState,
+  useMemo,
+  useCallback,
+  useRef,
+  type KeyboardEvent,
+} from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   getLocatorSummaries,
@@ -9,6 +16,16 @@ import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { useToday } from '../../hooks/useToday'
 import { AddLocatorModal } from '../../components/AddLocatorModal'
 import { PrintecLogo } from '../../components/PrintecLogo'
+
+function normalizeLocatorScan(value: string): string {
+  return value
+    .trim()
+    .toUpperCase()
+    .replace(/^#+/, '')
+    .replace(/[.\s]+$/, '')
+}
+
+const SCAN_AUTOSUBMIT_MS = 350
 
 export function HomePage() {
   const navigate = useNavigate()
@@ -32,6 +49,58 @@ export function HomePage() {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+  const searchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+
+  const clearSearchTimer = useCallback(() => {
+    if (searchTimerRef.current) {
+      clearTimeout(searchTimerRef.current)
+      searchTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => clearSearchTimer, [clearSearchTimer])
+
+  const findLocatorMatch = useCallback(
+    (value: string): LocatorSummary | null => {
+      const needle = normalizeLocatorScan(value)
+      if (!needle) return null
+      return (
+        locators.find((loc) => normalizeLocatorScan(loc.code) === needle) ?? null
+      )
+    },
+    [locators]
+  )
+
+  const openLocatorMatch = useCallback(
+    (value: string): boolean => {
+      const match = findLocatorMatch(value)
+      if (!match) return false
+      navigate(`/locators/${match.id}?mode=${mode}`)
+      return true
+    },
+    [findLocatorMatch, navigate, mode]
+  )
+
+  const handleSearchChange = (value: string) => {
+    setSearchQuery(value)
+    clearSearchTimer()
+    if (!findLocatorMatch(value)) return
+    searchTimerRef.current = setTimeout(() => {
+      openLocatorMatch(value)
+    }, SCAN_AUTOSUBMIT_MS)
+  }
+
+  const handleSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    clearSearchTimer()
+    openLocatorMatch(searchQuery)
+  }
+
+  const clearSearch = () => {
+    clearSearchTimer()
+    setSearchQuery('')
+  }
 
   const loadData = useCallback(async () => {
     try {
@@ -135,14 +204,16 @@ export function HomePage() {
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search..."
+              autoFocus={isDesktop}
+              onChange={(e) => handleSearchChange(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
+              placeholder="Search or scan locator..."
               className="input-field pl-10 pr-10 font-medium"
             />
             {searchQuery ? (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={clearSearch}
                 className="absolute right-2.5 p-1 text-ink-muted hover:text-ink"
               >
                 <span className="material-symbols-rounded text-lg">cancel</span>

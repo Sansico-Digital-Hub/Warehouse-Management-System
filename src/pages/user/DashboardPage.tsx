@@ -7,6 +7,7 @@ import {
   submitOutScan,
 } from '../../lib/api'
 import { parseScan } from '../../lib/parser'
+import { normaliseScanLocator } from '../../lib/scanFlow'
 import { createOutScanItem, type OutScanQueueItem } from '../../lib/outScan'
 import { playSuccessBeep, playErrorTone, playDuplicateBuzz } from '../../lib/audio'
 import { ScanInputBar } from '../../components/ScanInputBar'
@@ -65,6 +66,22 @@ export function DashboardPage() {
     toastTimerRef.current = setTimeout(() => setScanToast(null), 3500)
   }
 
+  // IN / OUT directive input for the PC (user-desktop) role on Transactions.
+  const handleTransactionScan = (raw: string) => {
+    const directive = normaliseScanLocator(raw)
+    if (directive === 'OUT') {
+      showScanToast('success', 'OUT - opening Scan OUT')
+      setActiveTab(2)
+      return
+    }
+    if (directive === 'IN') {
+      navigate('/locators?mode=in')
+      return
+    }
+    playErrorTone()
+    showScanToast('error', `Unknown transaction "${raw.trim()}". Scan IN or OUT.`)
+  }
+
   const [knownParts, setKnownParts] = useState<string[]>([])
   const knownPartsRef = useRef<string[]>([])
   useEffect(() => {
@@ -94,11 +111,11 @@ export function DashboardPage() {
   useEffect(() => {
     if (activeTab !== 2) {
       if (html5QrCodeRef.current?.isScanning) {
-        html5QrCodeRef.current.stop().catch(() => {})
+        html5QrCodeRef.current.stop().catch(() => { })
       }
       try {
         html5QrCodeRef.current?.clear()
-      } catch {}
+      } catch { }
       html5QrCodeRef.current = null
       setIsCameraActive(false)
     }
@@ -108,11 +125,11 @@ export function DashboardPage() {
   useEffect(() => {
     return () => {
       if (html5QrCodeRef.current?.isScanning) {
-        html5QrCodeRef.current.stop().catch(() => {})
+        html5QrCodeRef.current.stop().catch(() => { })
       }
       try {
         html5QrCodeRef.current?.clear()
-      } catch {}
+      } catch { }
       html5QrCodeRef.current = null
       if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
     }
@@ -213,7 +230,7 @@ export function DashboardPage() {
               await html5QrCodeRef.current.stop()
             }
             html5QrCodeRef.current.clear()
-          } catch {}
+          } catch { }
           html5QrCodeRef.current = null
         }
 
@@ -226,7 +243,7 @@ export function DashboardPage() {
             processScanCode(decodedText)
             stopCamera()
           },
-          () => {}
+          () => { }
         )
       } catch (err: any) {
         console.error('Camera start error:', err)
@@ -352,21 +369,20 @@ export function DashboardPage() {
       {scanToast && (
         <div
           role="status"
-          className={`fixed inset-x-4 top-[70px] z-50 mx-auto max-w-sm animate-fade-in rounded-2xl border p-3.5 text-xs font-semibold shadow-lg ${
-            scanToast.kind === 'success'
-              ? 'border-success/30 bg-success-light text-success'
-              : scanToast.kind === 'duplicate'
+          className={`fixed inset-x-4 top-[70px] z-50 mx-auto max-w-sm animate-fade-in rounded-2xl border p-3.5 text-xs font-semibold shadow-lg ${scanToast.kind === 'success'
+            ? 'border-success/30 bg-success-light text-success'
+            : scanToast.kind === 'duplicate'
               ? 'border-warning/30 bg-warning-light text-warning'
               : 'border-danger/30 bg-danger-light text-danger'
-          }`}
+            }`}
         >
           <div className="flex items-start gap-2">
             <span className="material-symbols-rounded text-lg shrink-0">
               {scanToast.kind === 'success'
                 ? 'check_circle'
                 : scanToast.kind === 'duplicate'
-                ? 'warning'
-                : 'error'}
+                  ? 'warning'
+                  : 'error'}
             </span>
             <span className="font-mono break-all">{scanToast.text}</span>
           </div>
@@ -419,6 +435,17 @@ export function DashboardPage() {
         {/* ============================================================== */}
         {activeTab === 1 && (
           <div className="flex flex-col gap-4 w-full animate-fadeIn my-auto">
+            {/* Hand scanner directive input (PC role only) */}
+            {isDesktop && (
+              <section aria-label="Transaction Scan" className="flex flex-col gap-2">
+                <ScanInputBar
+                  onScan={handleTransactionScan}
+                />
+                <p className="px-1 text-[11px] text-[#475569]">
+                </p>
+              </section>
+            )}
+
             {/* 3 Clean Tactile Transaction Cards (Centered) */}
             <section aria-label="Transactions" className="flex flex-col gap-3.5">
               {/* 1. IN — Stock In */}
@@ -499,7 +526,6 @@ export function DashboardPage() {
 
               <div className="flex flex-wrap items-center gap-2 px-1">
                 <span className="text-[11px] text-[#475569]">
-                  Scan an item QR — no locator needed. Duplicate unique is blocked; the source locator is resolved when you submit.
                 </span>
               </div>
 
@@ -553,9 +579,8 @@ export function DashboardPage() {
 
             {/* Camera viewfinder (Persistent in DOM on Tab 2, toggled via CSS just like LocatorPage) */}
             <section
-              className={`fixed inset-x-0 bottom-[132px] z-40 px-4 ${
-                isCameraActive ? 'block' : 'hidden'
-              }`}
+              className={`fixed inset-x-0 bottom-[132px] z-40 px-4 ${isCameraActive ? 'block' : 'hidden'
+                }`}
             >
               <div className="relative overflow-hidden rounded-2xl bg-black p-2 shadow-lg max-w-sm mx-auto">
                 <div id={scannerContainerId} className="w-full min-h-[220px]" />
