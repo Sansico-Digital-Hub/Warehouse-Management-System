@@ -7,6 +7,27 @@
     -webkit-tap-highlight-color: transparent;
   }
 
+  button:not(:disabled),
+  [role='button']:not([aria-disabled='true']),
+  a {
+    transition-property: color, background-color, border-color, box-shadow, opacity, transform;
+    transition-duration: 150ms;
+    transition-timing-function: cubic-bezier(0.2, 0, 0, 1);
+  }
+
+  button:not(:disabled):active {
+    transform: scale(0.98);
+  }
+
+  input,
+  select,
+  textarea {
+    transition:
+      border-color 160ms ease,
+      box-shadow 160ms ease,
+      background-color 160ms ease;
+  }
+
   /* Material Symbols helper class */
   .material-symbols-rounded {
     font-variation-settings: 'FILL' 1, 'wght' 400, 'GRAD' 0, 'opsz' 24;
@@ -38,6 +59,21 @@
 
   .bottom-sheet {
     @apply fixed inset-x-0 bottom-0 z-50 rounded-t-3xl bg-white shadow-bottom-sheet animate-slide-up;
+  }
+
+  .admin-shell tbody tr {
+    transition: background-color 150ms ease;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }
 

@@ -2,14 +2,18 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type MouseEvent,
 } from 'react'
 import {
   bulkMarkItemsThrow,
+  getInventoryFacets,
   getInventoryListing,
+  getInventoryTotals,
   type ExportRow,
   type InventoryListingRow,
+  type InventoryTotals,
 } from '../../lib/api'
 import { exportRowsToExcel } from '../../lib/exportExcel'
 import { useVirtualRows } from '../../hooks/useVirtualRows'
@@ -42,30 +46,69 @@ function formatNumber(value: number): string {
   return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 }
 
+function recentFromIso(): string {
+  const date = new Date()
+  date.setDate(date.getDate() - 14)
+  date.setHours(0, 0, 0, 0)
+  return date.toISOString()
+}
+
 export function InventoryPage() {
   const [rows, setRows] = useState<InventoryListingRow[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [globalSearch, setGlobalSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [showFull, setShowFull] = useState(false)
   const [filters, setFilters] = useState<Partial<Record<ColumnKey, string[]>>>({})
+  const [totals, setTotals] = useState<InventoryTotals>({ total_items: 0, total_qty: 0 })
+  const [facetValues, setFacetValues] = useState<Partial<Record<ColumnKey, string[]>>>({})
+  const [facetLoading, setFacetLoading] = useState<ColumnKey | null>(null)
   const [popover, setPopover] = useState<PopoverState | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [isThrowModalOpen, setIsThrowModalOpen] = useState(false)
   const [throwReason, setThrowReason] = useState('')
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [toast, setToast] = useState<Toast | null>(null)
+  const requestSeqRef = useRef(0)
 
-  const loadData = useCallback(async () => {
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(globalSearch), 300)
+    return () => window.clearTimeout(timer)
+  }, [globalSearch])
+
+  const loadData = useCallback(async (options?: {
+    scope?: 'recent' | 'full'
+    q?: string
+    filters?: Partial<Record<ColumnKey, string[]>>
+  }) => {
+    const requestId = ++requestSeqRef.current
     setIsLoading(true)
     setError(null)
     try {
-      const data = await getInventoryListing()
+      const scope = options?.scope ?? (showFull ? 'full' : 'recent')
+      const data = await getInventoryListing({
+        scope,
+        from: scope === 'recent' ? recentFromIso() : undefined,
+        q: options?.q ?? (debouncedSearch.trim() || undefined),
+        filters: options?.filters ?? filters,
+      })
+      if (requestId !== requestSeqRef.current) return
       setRows(data)
       setSelectedIds(new Set())
     } catch (err) {
+      if (requestId !== requestSeqRef.current) return
       setError(err instanceof Error ? err.message : 'Failed to load inventory')
     } finally {
-      setIsLoading(false)
+      if (requestId === requestSeqRef.current) setIsLoading(false)
+    }
+  }, [debouncedSearch, filters, showFull])
+
+  const loadTotals = useCallback(async () => {
+    try {
+      setTotals(await getInventoryTotals())
+    } catch (err) {
+      void err
     }
   }, [])
 
@@ -74,50 +117,24 @@ export function InventoryPage() {
   }, [loadData])
 
   useEffect(() => {
+    void loadTotals()
+  }, [loadTotals])
+
+  useEffect(() => {
     if (!toast) return
     const timer = window.setTimeout(() => setToast(null), 4000)
     return () => window.clearTimeout(timer)
   }, [toast])
 
-  const columnValues = useMemo(() => {
-    const map = {} as Record<ColumnKey, string[]>
-    for (const column of TABLE_COLUMNS) {
-      const set = new Set<string>()
-      for (const row of rows) set.add(String(row[column] ?? ''))
-      map[column] = Array.from(set)
-    }
-    return map
-  }, [rows])
-
   const valuesForColumn = useCallback(
-    (column: ColumnKey) => columnValues[column],
-    [columnValues]
+    (column: ColumnKey) => facetValues[column] ?? [],
+    [facetValues]
   )
 
   const hasActiveFilter =
-    globalSearch.trim().length > 0 || Object.keys(filters).length > 0
+    debouncedSearch.trim().length > 0 || Object.keys(filters).length > 0
 
-  const filteredRows = useMemo(() => {
-    const globalQuery = globalSearch.trim().toLowerCase()
-    const activeEntries = TABLE_COLUMNS.map((column) => ({
-      column,
-      allowed: filters[column],
-    })).filter((entry) => entry.allowed !== undefined)
-
-    return rows.filter((row) => {
-      if (
-        globalQuery &&
-        ![row.locator, row.part, row.description, row.md, row.unique_code, row.time].some((value) =>
-          value.toLowerCase().includes(globalQuery)
-        )
-      ) {
-        return false
-      }
-      return activeEntries.every(({ column, allowed }) =>
-        allowed?.includes(String(row[column] ?? ''))
-      )
-    })
-  }, [rows, globalSearch, filters])
+  const filteredRows = rows
 
   const totalQty = useMemo(
     () => filteredRows.reduce((sum, row) => sum + row.qty, 0),
@@ -154,19 +171,46 @@ export function InventoryPage() {
 
   const resetFilters = () => {
     setGlobalSearch('')
+    setDebouncedSearch('')
     setFilters({})
+    setShowFull(false)
     setPopover(null)
+  }
+
+  const toggleShowFull = () => {
+    setShowFull((prev) => !prev)
   }
 
   const openPopover = (column: ColumnKey, event: MouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
+    const cached = facetValues[column]
     setPopover({
       column,
       top: rect.bottom + 4,
       left: Math.max(16, Math.min(rect.left, window.innerWidth - 272)),
       search: '',
-      selected: filters[column] ?? valuesForColumn(column),
+      selected: filters[column] ?? cached ?? [],
     })
+    if (cached) return
+    setFacetLoading(column)
+    void getInventoryFacets(column)
+      .then((values) => {
+        setFacetValues((prev) => ({ ...prev, [column]: values }))
+        setPopover((prev) => {
+          if (!prev || prev.column !== column) return prev
+          return { ...prev, selected: filters[column] ?? values }
+        })
+      })
+      .catch(() => {
+        setFacetValues((prev) => {
+          const next = { ...prev }
+          delete next[column]
+          return next
+        })
+      })
+      .finally(() => {
+        setFacetLoading((prev) => (prev === column ? null : prev))
+      })
   }
 
   const togglePopoverValue = (value: string) => {
@@ -184,7 +228,7 @@ export function InventoryPage() {
     const allValues = valuesForColumn(popover.column)
     setFilters((prev) => {
       const next = { ...prev }
-      if (popover.selected.length === allValues.length) {
+      if (allValues.length > 0 && popover.selected.length === allValues.length) {
         delete next[popover.column]
       } else {
         next[popover.column] = popover.selected
@@ -265,8 +309,13 @@ export function InventoryPage() {
     try {
       await bulkMarkItemsThrow(ids, reason)
       setSelectedIds(new Set())
+      setShowFull(false)
+      setGlobalSearch('')
+      setDebouncedSearch('')
+      setFilters({})
+      setFacetValues({})
       closeThrowModal()
-      await loadData()
+      await Promise.all([loadData({ scope: 'recent', q: '', filters: {} }), loadTotals()])
       setToast({ kind: 'success', text: `THROW completed for ${count} item(s).` })
     } catch (err) {
       setToast({
@@ -330,7 +379,7 @@ export function InventoryPage() {
           </button>
           <button
             type="button"
-            onClick={() => void loadData()}
+            onClick={() => void Promise.all([loadData(), loadTotals()])}
             disabled={isLoading}
             aria-label="Refresh"
             title="Refresh"
@@ -407,20 +456,30 @@ export function InventoryPage() {
           <span className="text-xs text-slate-500">
             OUT and THROW are not shown or counted in Inventory.
           </span>
-          <div className="flex shrink-0 items-center gap-6 rounded-md border border-blue-200 bg-blue-50/60 px-4 py-2">
-            <div>
-              <p className="font-mono text-[11px] font-semibold text-[#1E3A8A]">TOTAL ITEM</p>
-              <p className="text-xl font-semibold tabular-nums text-[#1E3A8A]">
-                {formatNumber(filteredRows.length)}
-              </p>
+          <div className="flex shrink-0 items-center gap-2.5">
+            <button
+              type="button"
+              onClick={toggleShowFull}
+              disabled={isLoading}
+              className="h-10 shrink-0 rounded-md border border-[#1E3A8A] bg-white px-3.5 text-xs font-semibold text-[#1E3A8A] hover:bg-blue-50 disabled:opacity-50"
+            >
+              {showFull ? 'Show Recent' : 'Show Full'}
+            </button>
+            <div className="flex shrink-0 items-center gap-6 rounded-md border border-blue-200 bg-blue-50/60 px-4 py-2">
+              <div>
+                <p className="font-mono text-[11px] font-semibold text-[#1E3A8A]">TOTAL ITEM</p>
+                <p className="text-xl font-semibold tabular-nums text-[#1E3A8A]">
+                  {formatNumber(totals.total_items)}
+                </p>
+              </div>
+              <div>
+                <p className="font-mono text-[11px] font-semibold text-[#1E3A8A]">SUM(Qty)</p>
+                <p className="text-xl font-semibold tabular-nums text-[#1E3A8A]">
+                  {formatNumber(totals.total_qty)}
+                </p>
+              </div>
+              <span className="material-symbols-outlined text-xl text-[#1E3A8A]">functions</span>
             </div>
-            <div>
-              <p className="font-mono text-[11px] font-semibold text-[#1E3A8A]">SUM(Qty)</p>
-              <p className="text-xl font-semibold tabular-nums text-[#1E3A8A]">
-                {formatNumber(totalQty)}
-              </p>
-            </div>
-            <span className="material-symbols-outlined text-xl text-[#1E3A8A]">functions</span>
           </div>
         </div>
 
@@ -499,9 +558,11 @@ export function InventoryPage() {
                           table_rows
                         </span>
                         <p className="font-bold text-slate-700">
-                          {rows.length === 0
-                            ? 'No item data yet'
-                            : 'No data matches your filters'}
+                          {hasActiveFilter
+                            ? 'No data matches your filters'
+                            : showFull
+                              ? 'No item data yet'
+                              : 'No items in the last 2 weeks'}
                         </p>
                         {hasActiveFilter && (
                           <button
@@ -568,9 +629,20 @@ export function InventoryPage() {
           </div>
 
           <div className="mt-auto shrink-0 flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-2">
-            <span className="text-xs text-slate-600 tabular-nums">
-              Showing {filteredRows.length} / {rows.length} rows
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-slate-600 tabular-nums">
+                Showing {filteredRows.length} rows
+                {hasActiveFilter ? ' (all data)' : showFull ? ' (full data)' : ' (last 2 weeks)'}
+              </span>
+              <button
+                type="button"
+                onClick={toggleShowFull}
+                disabled={isLoading}
+                className="rounded border border-[#1E3A8A] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] hover:bg-blue-50 disabled:opacity-50"
+              >
+                {showFull ? 'Show Recent' : 'Show Full'}
+              </button>
+            </div>
             <span className="font-mono text-[11px] font-semibold text-[#1E3A8A] tabular-nums">
               Total Qty: {formatNumber(totalQty)} pcs
             </span>
@@ -620,7 +692,9 @@ export function InventoryPage() {
             </div>
 
             <div className="flex max-h-44 flex-col gap-1 overflow-y-auto rounded border border-slate-200 bg-slate-50/50 p-1.5">
-              {popoverValues.length === 0 ? (
+              {facetLoading === popover.column ? (
+                <p className="p-2 text-center text-xs text-slate-500">Loading values...</p>
+              ) : popoverValues.length === 0 ? (
                 <p className="p-2 text-center text-xs text-slate-500">No values</p>
               ) : (
                 popoverValues.map((value) => (
@@ -651,7 +725,8 @@ export function InventoryPage() {
               <button
                 type="button"
                 onClick={applyPopover}
-                className="rounded bg-[#1E3A8A] px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                disabled={facetLoading === popover.column}
+                className="rounded bg-[#1E3A8A] px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 Apply
               </button>

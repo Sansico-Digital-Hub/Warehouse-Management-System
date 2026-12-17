@@ -205,14 +205,14 @@ export function AdminLayout() {
   }
 
   return (
-    <div className="h-screen overflow-hidden bg-[#F8FAFC] flex flex-row">
+    <div className="admin-shell h-screen overflow-hidden bg-[#F8FAFC] flex flex-row">
       {/* ─────────────────────────────────────────────────────────── */}
       {/* LEFT PERSISTENT SIDEBAR                                    */}
       {/* ─────────────────────────────────────────────────────────── */}
       <aside
         className={`${
           sidebarCollapsed ? 'w-16' : 'w-64'
-        } shrink-0 bg-white border-r border-slate-200 h-full flex flex-col justify-between z-30 shadow-sm transition-all duration-200`}
+        } shrink-0 bg-white border-r border-slate-200 h-full flex flex-col justify-between z-30 shadow-sm transition-[width] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]`}
       >
         {/* Top Brand & Navigation */}
         <div className="flex flex-col min-h-0 flex-1">
@@ -284,7 +284,7 @@ export function AdminLayout() {
               aria-label="Account Info and Sign Out"
               className={`absolute ${
                 sidebarCollapsed ? 'bottom-3 left-[4.25rem] w-60' : 'bottom-16 left-3 right-3'
-              } bg-white border border-slate-200 rounded-2xl p-4 shadow-xl flex flex-col gap-3.5 z-40 animate-slide-up`}
+              } bg-white border border-slate-200 rounded-2xl p-4 shadow-xl flex flex-col gap-3.5 z-40 animate-pop-in`}
             >
               <div className="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
                 <span className="text-xs font-semibold text-slate-500">User Profile</span>
@@ -379,13 +379,18 @@ export function AdminLayout() {
       {/* MAIN CONTENT WORKSPACE                                      */}
       {/* ─────────────────────────────────────────────────────────── */}
       <div className="flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden">
-        <Outlet />
+        <div
+          key={location.pathname}
+          className="animate-page-enter flex-1 flex flex-col min-w-0 min-h-0 h-full overflow-hidden"
+        >
+          <Outlet />
+        </div>
       </div>
 
       {/* Logout Confirmation Modal */}
       {isLogoutConfirmOpen && (
         <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-6 animate-fade-in">
-          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4 animate-slide-up">
+          <div className="bg-white border border-slate-200 rounded-3xl max-w-md w-full p-6 shadow-2xl flex flex-col gap-4 animate-pop-in">
             <div className="flex items-start gap-3">
               <div className="w-11 h-11 rounded-2xl bg-red-100 text-red-600 flex items-center justify-center shrink-0">
                 <span className="material-symbols-outlined text-2xl">warning</span>

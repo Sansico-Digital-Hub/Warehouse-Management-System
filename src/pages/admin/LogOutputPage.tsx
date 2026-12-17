@@ -6,7 +6,7 @@ import {
   useState,
   type MouseEvent,
 } from 'react'
-import { getLogData, type ExportRow } from '../../lib/api'
+import { getLogData, getLogFacets, type ExportRow } from '../../lib/api'
 import { EXPIRED_LABEL } from '../../lib/md'
 import { exportRowsToExcel } from '../../lib/exportExcel'
 import { useAuth } from '../../contexts/AuthContext'
@@ -92,10 +92,15 @@ export function LogOutputPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [globalSearch, setGlobalSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
   const [filters, setFilters] = useState<Partial<Record<ColumnKey, string[]>>>({})
+  const [facetValues, setFacetValues] = useState<Partial<Record<ColumnKey, string[]>>>({})
+  const [facetLoading, setFacetLoading] = useState<ColumnKey | null>(null)
   const [popover, setPopover] = useState<PopoverState | null>(null)
-  const [from, setFrom] = useState(() => addDays(weekEndingOf(formatLocalDate(new Date())), -7))
-  const [to, setTo] = useState(() => weekEndingOf(formatLocalDate(new Date())))
+  const [showFull, setShowFull] = useState(false)
+  const [rangeCustom, setRangeCustom] = useState(false)
+  const [from, setFrom] = useState(() => addDays(formatLocalDate(new Date()), -14))
+  const [to, setTo] = useState(() => formatLocalDate(new Date()))
   const [toast, setToast] = useState<Toast | null>(null)
 
   const canSeeUserStatus = Boolean(user?.isAdmin || user?.isSuperAdmin)
@@ -103,15 +108,27 @@ export function LogOutputPage() {
   const initialLoadRef = useRef(true)
   const requestSeqRef = useRef(0)
 
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedSearch(globalSearch), 300)
+    return () => window.clearTimeout(timer)
+  }, [globalSearch])
+
+  const hasActiveFilter =
+    debouncedSearch.trim().length > 0 || Object.keys(filters).length > 0
+
+  const useDateRange = !showFull && (rangeCustom || !hasActiveFilter)
+
   const loadData = useCallback(async () => {
     if (initialLoadRef.current) setIsLoading(true)
     setError(null)
     const requestId = ++requestSeqRef.current
     try {
       const data = await getLogData({
-        from: from ? rangeStart(from) : undefined,
-        to: to ? rangeEnd(to) : undefined,
+        from: useDateRange && from ? rangeStart(from) : undefined,
+        to: useDateRange && to ? rangeEnd(to) : undefined,
         markDeletedUsers: canSeeUserStatus,
+        q: debouncedSearch.trim() || undefined,
+        filters,
       })
       if (requestId !== requestSeqRef.current) return
       setRows(data)
@@ -124,7 +141,7 @@ export function LogOutputPage() {
         setIsLoading(false)
       }
     }
-  }, [from, to, canSeeUserStatus])
+  }, [from, to, canSeeUserStatus, useDateRange, debouncedSearch, filters])
 
   useEffect(() => {
     void loadData()
@@ -152,49 +169,16 @@ export function LogOutputPage() {
     return () => window.clearTimeout(timer)
   }, [toast])
 
-  const columnValues = useMemo(() => {
-    const map = {} as Record<ColumnKey, string[]>
-    for (const column of TABLE_COLUMNS) {
-      const set = new Set<string>()
-      for (const row of rows) set.add(String(row[column] ?? ''))
-      map[column] = Array.from(set)
-    }
-    return map
-  }, [rows])
-
   const valuesForColumn = useCallback(
-    (column: ColumnKey) => columnValues[column],
-    [columnValues]
+    (column: ColumnKey) => facetValues[column] ?? [],
+    [facetValues]
   )
 
-  const hasActiveFilter =
-    globalSearch.trim().length > 0 || Object.keys(filters).length > 0
-
   const filteredRows = useMemo(() => {
-    const globalQuery = globalSearch.trim().toLowerCase()
-    const activeEntries = TABLE_COLUMNS.map((column) => ({
-      column,
-      allowed: filters[column],
-    })).filter((entry) => entry.allowed !== undefined)
-
-    return rows.filter((row) => {
-      if (
-        globalQuery &&
-        ![
-          row.Part,
-          row.Unique,
-          row.Locator,
-          row['User Name'],
-          statusLabel(row),
-        ].some((value) => value.toLowerCase().includes(globalQuery))
-      ) {
-        return false
-      }
-      return activeEntries.every(({ column, allowed }) =>
-        allowed?.includes(String(row[column] ?? ''))
-      )
-    })
-  }, [rows, globalSearch, filters])
+    const allowedStatus = filters.Status
+    if (!allowedStatus || !allowedStatus.includes('Non-Active')) return rows
+    return rows.filter((row) => allowedStatus.includes(statusLabel(row)))
+  }, [rows, filters])
 
   const totalQty = useMemo(
     () => filteredRows.reduce((sum, row) => sum + row.Qty, 0),
@@ -203,25 +187,69 @@ export function LogOutputPage() {
 
   const setShortcut = (offset: number) => {
     const currentSaturday = weekEndingOf(formatLocalDate(new Date()))
+    setShowFull(false)
+    setRangeCustom(true)
     setFrom(addDays(currentSaturday, offset - 7))
     setTo(addDays(currentSaturday, offset))
   }
 
+  const handleFromChange = (value: string) => {
+    setShowFull(false)
+    setRangeCustom(true)
+    setFrom(value)
+  }
+
+  const handleToChange = (value: string) => {
+    setShowFull(false)
+    setRangeCustom(true)
+    setTo(value)
+  }
+
+  const toggleShowFull = () => {
+    setShowFull((prev) => !prev)
+  }
+
   const resetFilters = () => {
     setGlobalSearch('')
+    setDebouncedSearch('')
     setFilters({})
     setPopover(null)
   }
 
   const openPopover = (column: ColumnKey, event: MouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
+    const cached = facetValues[column]
     setPopover({
       column,
       top: rect.bottom + 4,
       left: Math.max(16, Math.min(rect.left, window.innerWidth - 272)),
       search: '',
-      selected: filters[column] ?? valuesForColumn(column),
+      selected: filters[column] ?? cached ?? [],
     })
+    if (cached) return
+    setFacetLoading(column)
+    void getLogFacets(column)
+      .then((values) => {
+        const nextValues =
+          column === 'Status' && canSeeUserStatus && !values.includes('Non-Active')
+            ? [...values, 'Non-Active']
+            : values
+        setFacetValues((prev) => ({ ...prev, [column]: nextValues }))
+        setPopover((prev) => {
+          if (!prev || prev.column !== column) return prev
+          return { ...prev, selected: filters[column] ?? nextValues }
+        })
+      })
+      .catch(() => {
+        setFacetValues((prev) => {
+          const next = { ...prev }
+          delete next[column]
+          return next
+        })
+      })
+      .finally(() => {
+        setFacetLoading((prev) => (prev === column ? null : prev))
+      })
   }
 
   const togglePopoverValue = (value: string) => {
@@ -239,7 +267,7 @@ export function LogOutputPage() {
     const allValues = valuesForColumn(popover.column)
     setFilters((prev) => {
       const next = { ...prev }
-      if (popover.selected.length === allValues.length) {
+      if (allValues.length > 0 && popover.selected.length === allValues.length) {
         delete next[popover.column]
       } else {
         next[popover.column] = popover.selected
@@ -302,6 +330,16 @@ export function LogOutputPage() {
     popover !== null &&
     popoverValues.length > 0 &&
     popoverValues.every((value) => popover.selected.includes(value))
+
+  const modeLabel = hasActiveFilter
+    ? useDateRange
+      ? ' (filtered range)'
+      : ' (all data)'
+    : showFull
+      ? ' (full data)'
+      : rangeCustom
+        ? ' (custom range)'
+        : ' (last 2 weeks)'
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-slate-50 text-slate-900">
@@ -402,14 +440,14 @@ export function LogOutputPage() {
         <div className="shrink-0 flex flex-wrap items-center justify-between gap-4 rounded-md border border-slate-300 bg-white p-3">
           <div className="flex flex-wrap items-center gap-3">
             <span className="text-[11px] font-semibold text-slate-500">
-              Time Range (Saturday):
+              Time Range:
             </span>
             <label className="flex items-center gap-1.5 text-xs">
               <span>From</span>
               <input
                 type="date"
                 value={from}
-                onChange={(event) => setFrom(event.target.value)}
+                onChange={(event) => handleFromChange(event.target.value)}
                 className="rounded border border-slate-300 px-2 py-1 font-mono text-xs"
               />
             </label>
@@ -418,12 +456,25 @@ export function LogOutputPage() {
               <input
                 type="date"
                 value={to}
-                onChange={(event) => setTo(event.target.value)}
+                onChange={(event) => handleToChange(event.target.value)}
                 className="rounded border border-slate-300 px-2 py-1 font-mono text-xs"
               />
             </label>
+            {!rangeCustom && !showFull && !hasActiveFilter && (
+              <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#1E3A8A]">
+                 Last 2 weeks
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleShowFull}
+              disabled={isLoading}
+              className="rounded border border-[#1E3A8A] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] hover:bg-blue-50 disabled:opacity-50"
+            >
+              {showFull ? 'Show Recent' : 'Show Full'}
+            </button>
             <button
               type="button"
               onClick={() => setShortcut(0)}
@@ -507,9 +558,9 @@ export function LogOutputPage() {
                           table_rows
                         </span>
                         <p className="font-bold text-slate-700">
-                          {rows.length === 0
-                            ? 'No log entries for this range'
-                            : 'No data matches your filters'}
+                          {hasActiveFilter
+                            ? 'No data matches your filters'
+                            : 'No log entries for this range'}
                         </p>
                         {hasActiveFilter && (
                           <button
@@ -598,9 +649,19 @@ export function LogOutputPage() {
           </div>
 
           <div className="mt-auto shrink-0 flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-2">
-            <span className="text-xs text-slate-600 tabular-nums">
-              Showing {filteredRows.length} / {rows.length} rows
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-slate-600 tabular-nums">
+                Showing {filteredRows.length} rows{modeLabel}
+              </span>
+              <button
+                type="button"
+                onClick={toggleShowFull}
+                disabled={isLoading}
+                className="rounded border border-[#1E3A8A] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] hover:bg-blue-50 disabled:opacity-50"
+              >
+                {showFull ? 'Show Recent' : 'Show Full'}
+              </button>
+            </div>
             <span className="font-mono text-[11px] font-semibold text-[#1E3A8A] tabular-nums">
               Total Qty: {formatNumber(totalQty)} pcs
             </span>
@@ -650,7 +711,9 @@ export function LogOutputPage() {
             </div>
 
             <div className="flex max-h-44 flex-col gap-1 overflow-y-auto rounded border border-slate-200 bg-slate-50/50 p-1.5">
-              {popoverValues.length === 0 ? (
+              {facetLoading === popover.column ? (
+                <p className="p-2 text-center text-xs text-slate-500">Loading values...</p>
+              ) : popoverValues.length === 0 ? (
                 <p className="p-2 text-center text-xs text-slate-500">No values</p>
               ) : (
                 popoverValues.map((value) => (
@@ -681,7 +744,8 @@ export function LogOutputPage() {
               <button
                 type="button"
                 onClick={applyPopover}
-                className="rounded bg-[#1E3A8A] px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-700"
+                disabled={facetLoading === popover.column}
+                className="rounded bg-[#1E3A8A] px-3 py-1 text-[11px] font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 Apply
               </button>

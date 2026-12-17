@@ -32,6 +32,32 @@ const logRawQuery = z.object({
   from: z.string().optional(),
   to: z.string().optional(),
   markDeletedUsers: z.enum(['true', 'false']).optional(),
+  q: z.string().optional(),
+  filter_part: z.string().optional(),
+  filter_qty: z.string().optional(),
+  filter_unique: z.string().optional(),
+  filter_locator: z.string().optional(),
+  filter_time: z.string().optional(),
+  filter_notes: z.string().optional(),
+  filter_md: z.string().optional(),
+  filter_status: z.string().optional(),
+  filter_nik: z.string().optional(),
+  filter_user_name: z.string().optional(),
+})
+
+const logFacetQuery = z.object({
+  column: z.enum([
+    'part',
+    'qty',
+    'unique',
+    'locator',
+    'time',
+    'notes',
+    'md',
+    'status',
+    'nik',
+    'user_name',
+  ]),
 })
 
 const relocateSchema = z.object({
@@ -74,6 +100,21 @@ const inventoryQuery = z.object({
   part: z.string().optional(),
 })
 
+const inventoryListingQuery = z.object({
+  scope: z.enum(['recent', 'full']).optional(),
+  from: z.string().optional(),
+  q: z.string().optional(),
+  filter_locator: z.string().optional(),
+  filter_part: z.string().optional(),
+  filter_description: z.string().optional(),
+  filter_qty: z.string().optional(),
+  filter_time: z.string().optional(),
+})
+
+const inventoryFacetQuery = z.object({
+  column: z.enum(['locator', 'part', 'description', 'qty', 'time']),
+})
+
 const pendingScanSchema = z.object({
   locator: z.string().trim().min(1),
   locatorId: z.string().uuid().nullable().optional(),
@@ -112,6 +153,118 @@ const ITEM_COLUMNS: Record<string, string> = {
   qty: 'qty',
   md_date: 'md_date',
   is_manual: 'is_manual',
+}
+
+function parseFilterValues(raw: string | undefined): string[] | null {
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.map((value) => String(value)) : null
+  } catch {
+    return null
+  }
+}
+
+function timeDisplaySql(timeExpr: string): string {
+  const local = `(${timeExpr} at time zone 'Asia/Jakarta')`
+  const month = `case extract(month from ${local})::int
+    when 1 then 'Jan' when 2 then 'Feb' when 3 then 'Mar' when 4 then 'Apr'
+    when 5 then 'May' when 6 then 'Jun' when 7 then 'Jul' when 8 then 'Aug'
+    when 9 then 'Sep' when 10 then 'Oct' when 11 then 'Nov' when 12 then 'Dec'
+  end`
+  return `(to_char(${local}, 'HH12:MI:SS AM | DD-') || (${month}) || to_char(${local}, '-YY'))`
+}
+
+const inventoryTimeExpr = 'coalesce(fi.occurred_at, i.created_at)'
+const inventoryBaseCte = `
+  with active_uniques as (
+    select distinct upper(trim(i.unique_id)) as unique_code
+    from public.items i
+    where i.deleted_at is null
+      and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+      and nullif(trim(coalesce(i.unique_id, '')), '') is not null
+  ),
+  first_in as (
+    select
+      upper(trim(coalesce(le.payload ->> 'unique_code', ''))) as unique_code,
+      min(le.occurred_at) as occurred_at
+    from public.log_entry le
+    join active_uniques au
+      on au.unique_code = upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+    where le.event_type = 'IN'
+    group by upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+  ),
+  listing as (
+    select
+      i.id,
+      l.code as locator,
+      i.item_name as part,
+      coalesce(nullif(trim(pm.description), ''), 'na') as description,
+      i.qty,
+      i.keterangan,
+      i.unique_id as unique_code,
+      i.md_date,
+      i.is_manual,
+      ${inventoryTimeExpr} as created_at,
+      ${timeDisplaySql(inventoryTimeExpr)} as time_text
+    from public.items i
+    left join public.locators l on l.id = i.locator_id
+    left join public.parts_master pm on pm.part = i.item_name
+    left join first_in fi on fi.unique_code = upper(trim(i.unique_id))
+    where i.deleted_at is null
+      and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+  )`
+
+const inventoryFilterColumns: Record<string, string> = {
+  locator: "coalesce(locator, '')",
+  part: "coalesce(part, '')",
+  description: "coalesce(description, '')",
+  qty: 'qty::text',
+  time: "coalesce(time_text, '')",
+}
+
+const logTimeExpr = `(case when upper(trim(coalesce(i.keterangan, ''))) = 'THROW' then i.updated_at else i.created_at end)`
+
+function logMdSql(): string {
+  const tag = `substring(trim(i.item_name) from '(?:^|\\s)((0[1-9]|1[0-2])\\d{2})$')`
+  return `coalesce(nullif(${tag}, ''), case when i.md_date is not null then to_char(i.md_date, 'MMYY') end, '')`
+}
+
+function logMdBaseSql(): string {
+  const tag = `substring(trim(i.item_name) from '(?:^|\\s)((0[1-9]|1[0-2])\\d{2})$')`
+  return `(case when i.md_date is not null then i.md_date when (${tag}) is not null then make_date(2000 + substring(${tag} from 3 for 2)::int, substring(${tag} from 1 for 2)::int, 1) else null end)`
+}
+
+function logExpiredSql(): string {
+  const base = logMdBaseSql()
+  return `(${base} is not null and (date_trunc('month', (${base})::timestamp) + interval '3 months')::date <= (now() at time zone 'Asia/Jakarta')::date)`
+}
+
+function logStatusSql(): string {
+  return `(case when ${logExpiredSql()} then 'Expired' else 'Active' end)`
+}
+
+function logNotesSql(): string {
+  return `(case
+    when trim(coalesce(i.keterangan, '')) = '' then 'IN'
+    when upper(trim(i.keterangan)) = 'THROW' then
+      case when trim(coalesce(i.throw_reason, '')) = '' then 'THROW'
+           else 'THROW: ' || trim(i.throw_reason) end
+    else i.keterangan
+  end)`
+}
+
+const logFilterColumns: Record<string, string> = {
+  part: "coalesce(i.item_name, '')",
+  qty: 'i.qty::text',
+  unique: "coalesce(i.unique_id, '')",
+  locator: "coalesce(l.code, '')",
+  time: timeDisplaySql(logTimeExpr),
+  notes: logNotesSql(),
+  md: logMdSql(),
+  status: logStatusSql(),
+  nik: "coalesce(i.user_nik, '')",
+  user_name: "coalesce(i.user_name, '')",
 }
 
 export async function itemRoutes(app: FastifyInstance): Promise<void> {
@@ -211,27 +364,72 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     const from = query.from ?? null
     const to = query.to ?? null
 
+    const values: unknown[] = [from, to]
+    const addValue = (value: unknown) => {
+      values.push(value)
+      return `$${values.length}`
+    }
+    const conditions: string[] = [
+      'i.deleted_at is null',
+      `(
+        (
+          ($1::timestamptz is null or i.created_at >= $1)
+          and ($2::timestamptz is null or i.created_at <= $2)
+        )
+        or (
+          i.keterangan ilike 'THROW'
+          and ($1::timestamptz is null or i.updated_at >= $1)
+          and ($2::timestamptz is null or i.updated_at <= $2)
+        )
+      )`,
+    ]
+
+    const search = query.q?.trim().toLowerCase()
+    if (search) {
+      const placeholder = addValue(`%${search}%`)
+      conditions.push(`(
+        lower(coalesce(i.item_name, '')) like ${placeholder}
+        or lower(coalesce(i.unique_id, '')) like ${placeholder}
+        or lower(coalesce(l.code, '')) like ${placeholder}
+        or lower(coalesce(i.user_name, '')) like ${placeholder}
+        or lower(${logStatusSql()}) like ${placeholder}
+        or lower(${logNotesSql()}) like ${placeholder}
+        or lower(${timeDisplaySql(logTimeExpr)}) like ${placeholder}
+      )`)
+    }
+
+    const filterEntries: Array<[string, string | undefined]> = [
+      ['part', query.filter_part],
+      ['qty', query.filter_qty],
+      ['unique', query.filter_unique],
+      ['locator', query.filter_locator],
+      ['time', query.filter_time],
+      ['notes', query.filter_notes],
+      ['md', query.filter_md],
+      ['status', query.filter_status],
+      ['nik', query.filter_nik],
+      ['user_name', query.filter_user_name],
+    ]
+    for (const [key, raw] of filterEntries) {
+      const allowed = parseFilterValues(raw)
+      if (!allowed) continue
+      if (key === 'status' && allowed.includes('Non-Active')) continue
+      if (allowed.length === 0) {
+        conditions.push('false')
+        continue
+      }
+      const placeholder = addValue(allowed)
+      conditions.push(`${logFilterColumns[key]} = any(${placeholder}::text[])`)
+    }
+
     const { standard, throwLogs } = await withUser(user.id, async (client) => {
-      // Single combined query (deduplicated by id on the client): regular
-      // rows filtered by created_at plus THROW rows filtered by updated_at.
       const standardResult = await client.query(
         `select i.*, json_build_object('code', l.code) as locators
            from public.items i
            left join public.locators l on l.id = i.locator_id
-          where i.deleted_at is null
-            and (
-              (
-                ($1::timestamptz is null or i.created_at >= $1)
-                and ($2::timestamptz is null or i.created_at <= $2)
-              )
-              or (
-                i.keterangan ilike 'THROW'
-                and ($1::timestamptz is null or i.updated_at >= $1)
-                and ($2::timestamptz is null or i.updated_at <= $2)
-              )
-            )
+          where ${conditions.join(' and ')}
           order by i.created_at desc`,
-        [from, to]
+        values
       )
 
       const throwLogResult = await client.query(
@@ -259,6 +457,22 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     }
 
     return { standard, throws: [], throwLogs, profiles }
+  })
+
+  app.get('/api/items/log-facets', { preHandler: requireOperational }, async (request) => {
+    const query = logFacetQuery.parse(request.query)
+    const user = authUser(request)
+    const expression = logFilterColumns[query.column]
+    const { rows } = await withUser(user.id, (client) =>
+      client.query(
+        `select distinct ${expression} as value
+           from public.items i
+           left join public.locators l on l.id = i.locator_id
+          where i.deleted_at is null
+          order by value`
+      )
+    )
+    return rows.map((row) => String(row.value ?? ''))
   })
 
   app.patch('/api/items/:id', { preHandler: requireOperational }, async (request) => {
@@ -452,47 +666,116 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.get('/api/inventory/listing', { preHandler: requireOperational }, async (request) => {
+    const query = inventoryListingQuery.parse(request.query)
+    const user = authUser(request)
+
+    const values: unknown[] = []
+    const addValue = (value: unknown) => {
+      values.push(value)
+      return `$${values.length}`
+    }
+    const conditions: string[] = []
+
+    const parsedFilters: Array<[string, string[]]> = []
+    const filterEntries: Array<[string, string | undefined]> = [
+      ['locator', query.filter_locator],
+      ['part', query.filter_part],
+      ['description', query.filter_description],
+      ['qty', query.filter_qty],
+      ['time', query.filter_time],
+    ]
+    for (const [key, raw] of filterEntries) {
+      const allowed = parseFilterValues(raw)
+      if (allowed) parsedFilters.push([key, allowed])
+    }
+
+    const search = query.q?.trim().toLowerCase()
+    const hasAnyFilter = Boolean(search) || parsedFilters.length > 0
+    if ((query.scope ?? 'recent') !== 'full' && !hasAnyFilter) {
+      const recentFrom = query.from ? new Date(query.from) : null
+      if (recentFrom && !Number.isNaN(recentFrom.getTime())) {
+        const placeholder = addValue(recentFrom.toISOString())
+        conditions.push(`created_at >= ${placeholder}::timestamptz`)
+      } else {
+        conditions.push(`created_at >= (now() - interval '1 month')`)
+      }
+    }
+
+    if (search) {
+      const placeholder = addValue(`%${search}%`)
+      conditions.push(`(
+        lower(coalesce(locator, '')) like ${placeholder}
+        or lower(coalesce(part, '')) like ${placeholder}
+        or lower(coalesce(description, '')) like ${placeholder}
+        or lower(coalesce(unique_code, '')) like ${placeholder}
+        or lower(coalesce(time_text, '')) like ${placeholder}
+        or lower(coalesce(md_date::text, '')) like ${placeholder}
+      )`)
+    }
+
+    for (const [key, allowed] of parsedFilters) {
+      if (allowed.length === 0) {
+        conditions.push('false')
+        continue
+      }
+      const placeholder = addValue(allowed)
+      conditions.push(`${inventoryFilterColumns[key]} = any(${placeholder}::text[])`)
+    }
+
+    const whereClause = conditions.length > 0 ? `where ${conditions.join(' and ')}` : ''
+    const listingSql = `${inventoryBaseCte}
+         select
+           id,
+           locator,
+           part,
+           description,
+           qty,
+           keterangan,
+           unique_code,
+           md_date,
+           is_manual,
+           created_at
+         from listing
+         ${whereClause}
+         order by created_at asc`
+    const { rows } = await withUser(user.id, (client) =>
+      values.length > 0 ? client.query(listingSql, values) : client.query(listingSql)
+    )
+    return rows
+  })
+
+  app.get('/api/inventory/listing-totals', { preHandler: requireOperational }, async (request) => {
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
       client.query(
-        `with active_uniques as (
-           select distinct upper(trim(i.unique_id)) as unique_code
-           from public.items i
-           where i.deleted_at is null
-             and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
-             and nullif(trim(coalesce(i.unique_id, '')), '') is not null
-         ),
-         first_in as (
-           select
-             upper(trim(coalesce(le.payload ->> 'unique_code', ''))) as unique_code,
-             min(le.occurred_at) as occurred_at
-           from public.log_entry le
-           join active_uniques au
-             on au.unique_code = upper(trim(coalesce(le.payload ->> 'unique_code', '')))
-           where le.event_type = 'IN'
-           group by upper(trim(coalesce(le.payload ->> 'unique_code', '')))
-         )
-         select
-           i.id,
-           l.code as locator,
-           i.item_name as part,
-           coalesce(nullif(trim(pm.description), ''), 'na') as description,
-           i.qty,
-           i.keterangan,
-           i.unique_id as unique_code,
-           i.md_date,
-           i.is_manual,
-           coalesce(fi.occurred_at, i.created_at) as created_at
-         from public.items i
-         left join public.locators l on l.id = i.locator_id
-         left join public.parts_master pm on pm.part = i.item_name
-         left join first_in fi on fi.unique_code = upper(trim(i.unique_id))
-         where i.deleted_at is null
-           and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
-         order by coalesce(fi.occurred_at, i.created_at) asc`
+        `select
+           count(*)::int as total_items,
+           coalesce(sum(qty), 0)::bigint as total_qty
+         from public.items
+         where deleted_at is null
+           and upper(coalesce(keterangan, '')) not in ('OUT', 'THROW')`
       )
     )
-    return rows
+    const row = rows[0]
+    return {
+      total_items: Number(row?.total_items ?? 0),
+      total_qty: Number(row?.total_qty ?? 0),
+    }
+  })
+
+  app.get('/api/inventory/listing-facets', { preHandler: requireOperational }, async (request) => {
+    const query = inventoryFacetQuery.parse(request.query)
+    const user = authUser(request)
+    const expression = inventoryFilterColumns[query.column]
+    const { rows } = await withUser(user.id, (client) =>
+      client.query(
+        `${inventoryBaseCte}
+         select distinct ${expression} as value
+         from listing
+         order by value`
+      )
+    )
+    return rows.map((row) => String(row.value ?? ''))
   })
 
   app.post('/api/scan/pending', { preHandler: requireOperational }, async (request) => {

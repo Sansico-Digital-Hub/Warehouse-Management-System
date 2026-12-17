@@ -350,6 +350,8 @@ export async function getLogData(params: {
   from?: string
   to?: string
   markDeletedUsers?: boolean
+  q?: string
+  filters?: Partial<Record<keyof ExportRow, string[]>>
 } = {}): Promise<ExportRow[]> {
   interface LogRawResponse {
     standard: Array<Record<string, unknown>>
@@ -361,11 +363,21 @@ export async function getLogData(params: {
     profiles: Array<{ id: string; nik: string | null; name: string | null }> | null
   }
 
-  const raw = await http.get<LogRawResponse>('/api/items/log-raw', {
+  const query: Record<string, string | undefined> = {
     from: params.from,
     to: params.to,
     markDeletedUsers: params.markDeletedUsers ? 'true' : undefined,
-  })
+    q: params.q,
+  }
+  if (params.filters) {
+    for (const [column, values] of Object.entries(params.filters)) {
+      if (!values) continue
+      const param = column.toLowerCase().replace(/\s+/g, '_')
+      query[`filter_${param}`] = JSON.stringify(values)
+    }
+  }
+
+  const raw = await http.get<LogRawResponse>('/api/items/log-raw', query)
 
   const isThrowRow = (row: Record<string, unknown>) =>
     String(row.keterangan ?? '').trim().toUpperCase() === 'THROW'
@@ -467,6 +479,11 @@ export async function getLogData(params: {
   })
 }
 
+export async function getLogFacets(column: keyof ExportRow): Promise<string[]> {
+  const param = column.toLowerCase().replace(/\s+/g, '_')
+  return http.get<string[]>('/api/items/log-facets', { column: param })
+}
+
 export interface InventoryRow {
   id: string
   locator: string
@@ -538,8 +555,33 @@ interface InventoryListingRaw {
   created_at: string
 }
 
-export async function getInventoryListing(): Promise<InventoryListingRow[]> {
-  const rows = await http.get<InventoryListingRaw[]>('/api/inventory/listing')
+export interface InventoryListingParams {
+  scope?: 'recent' | 'full'
+  from?: string
+  q?: string
+  filters?: Partial<Record<'locator' | 'part' | 'description' | 'qty' | 'time', string[]>>
+}
+
+export interface InventoryTotals {
+  total_items: number
+  total_qty: number
+}
+
+export async function getInventoryListing(
+  params: InventoryListingParams = {}
+): Promise<InventoryListingRow[]> {
+  const query: Record<string, string | undefined> = {
+    scope: params.scope,
+    from: params.from,
+    q: params.q,
+  }
+  if (params.filters) {
+    for (const [column, values] of Object.entries(params.filters)) {
+      if (!values) continue
+      query[`filter_${column}`] = JSON.stringify(values)
+    }
+  }
+  const rows = await http.get<InventoryListingRaw[]>('/api/inventory/listing', query)
   return rows.map((row) => ({
     id: row.id,
     locator: row.locator ?? '',
@@ -557,6 +599,20 @@ export async function getInventoryListing(): Promise<InventoryListingRow[]> {
     is_manual: row.is_manual,
     time: formatExportTime(row.created_at),
   }))
+}
+
+export async function getInventoryTotals(): Promise<InventoryTotals> {
+  const totals = await http.get<InventoryTotals>('/api/inventory/listing-totals')
+  return {
+    total_items: Number(totals?.total_items ?? 0),
+    total_qty: Number(totals?.total_qty ?? 0),
+  }
+}
+
+export async function getInventoryFacets(
+  column: 'locator' | 'part' | 'description' | 'qty' | 'time'
+): Promise<string[]> {
+  return http.get<string[]>('/api/inventory/listing-facets', { column })
 }
 
 export async function markItemThrow(itemId: string, note?: string): Promise<string> {
