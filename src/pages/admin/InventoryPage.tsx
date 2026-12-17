@@ -14,7 +14,7 @@ import {
 import { exportRowsToExcel } from '../../lib/exportExcel'
 import { useVirtualRows } from '../../hooks/useVirtualRows'
 
-type ColumnKey = 'locator' | 'part' | 'description' | 'qty'
+type ColumnKey = 'locator' | 'part' | 'description' | 'qty' | 'time'
 
 type PopoverState = {
   column: ColumnKey
@@ -26,13 +26,14 @@ type PopoverState = {
 
 type Toast = { kind: 'success' | 'error'; text: string }
 
-const TABLE_COLUMNS: ReadonlyArray<ColumnKey> = ['locator', 'part', 'description', 'qty']
+const TABLE_COLUMNS: ReadonlyArray<ColumnKey> = ['locator', 'part', 'description', 'qty', 'time']
 
 const COLUMN_LABELS: Record<ColumnKey, string> = {
   locator: 'LOCATOR',
   part: 'PART',
   description: 'DESCRIPTION',
   qty: 'QTY',
+  time: 'TIME',
 }
 
 const THROW_REASONS = ['ZONK', 'Refresh locator', 'EOT', 'Passing MD', 'BTP'] as const
@@ -106,7 +107,7 @@ export function InventoryPage() {
     return rows.filter((row) => {
       if (
         globalQuery &&
-        ![row.locator, row.part, row.description, row.md, row.unique_code].some((value) =>
+        ![row.locator, row.part, row.description, row.md, row.unique_code, row.time].some((value) =>
           value.toLowerCase().includes(globalQuery)
         )
       ) {
@@ -547,8 +548,11 @@ export function InventoryPage() {
                         <td className="border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap">
                           {row.description || '—'}
                         </td>
-                        <td className="px-2.5 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
+                        <td className="border-r border-slate-200 px-2.5 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
                           {formatNumber(row.qty)}
+                        </td>
+                        <td className="px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                          {row.time || '—'}
                         </td>
                       </tr>
                     ))}

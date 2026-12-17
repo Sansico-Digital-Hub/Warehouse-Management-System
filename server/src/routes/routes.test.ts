@@ -302,4 +302,38 @@ describe('API route integration & role matrix', () => {
     })
     expect(sameOrigin.statusCode).toBe(200)
   })
+
+  it('resolves inventory listing entry time from IN log entries', async () => {
+    const adminCookie = await cookieFor('admin')
+    const sampleRows = [
+      {
+        id: TARGET_ID,
+        locator: 'B2-01',
+        part: 'PART-A',
+        description: 'Sample Part',
+        qty: 100,
+        keterangan: 'Moved from A1-01 to B2-01',
+        unique_code: 'NER-001',
+        md_date: null,
+        is_manual: false,
+        created_at: '2026-12-01T02:00:00.000Z',
+      },
+    ]
+    mockQuery.mockResolvedValueOnce({ rows: sampleRows, rowCount: 1 })
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/inventory/listing',
+      headers: { cookie: adminCookie },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual(sampleRows)
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining("le.event_type = 'IN'")
+    )
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining('coalesce(fi.occurred_at, i.created_at) as created_at')
+    )
+  })
 })

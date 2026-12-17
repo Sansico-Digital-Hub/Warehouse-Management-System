@@ -1426,10 +1426,10 @@ begin
     else
       insert into public.items (
         locator_id, item_name, qty, unique_id, is_manual, md_date,
-        user_nik, user_name, status, keterangan
+        user_nik, user_name, status, keterangan, created_at
       ) values (
         p_to_locator_id, v_item.item_name, p_qty, null, v_item.is_manual, v_item.md_date,
-        v_user_nik, v_user_name, 'in_storage', v_move_note
+        v_user_nik, v_user_name, 'in_storage', v_move_note, v_item.created_at
       );
     end if;
   end if;
@@ -1598,6 +1598,9 @@ create index if not exists idx_log_week_ending on public.log_entry (week_ending)
 create index if not exists idx_log_event_type on public.log_entry (event_type);
 create index if not exists idx_log_occurred_at on public.log_entry (occurred_at desc);
 create index if not exists idx_log_archived on public.log_entry (archived_at) where archived_at is null;
+create index if not exists idx_log_entry_in_unique
+  on public.log_entry (upper(trim(coalesce(payload ->> 'unique_code', ''))))
+  where event_type = 'IN';
 
 create table if not exists public.log_archive (
   id uuid primary key default gen_random_uuid(),
@@ -2532,6 +2535,23 @@ returns table (
   created_at timestamptz
 )
 language sql stable security definer set search_path = public as $$
+  with active_uniques as (
+    select distinct upper(trim(i.unique_id)) as unique_code
+    from public.items i
+    where i.deleted_at is null
+      and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+      and nullif(trim(coalesce(i.unique_id, '')), '') is not null
+  ),
+  first_in as (
+    select
+      upper(trim(coalesce(le.payload ->> 'unique_code', ''))) as unique_code,
+      min(le.occurred_at) as occurred_at
+    from public.log_entry le
+    join active_uniques au
+      on au.unique_code = upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+    where le.event_type = 'IN'
+    group by upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+  )
   select
     i.id,
     l.code,
@@ -2542,14 +2562,15 @@ language sql stable security definer set search_path = public as $$
     i.unique_id,
     i.md_date,
     i.is_manual,
-    i.created_at
+    coalesce(fi.occurred_at, i.created_at) as created_at
   from public.items i
   left join public.locators l on l.id = i.locator_id
   left join public.parts_master pm on pm.part = i.item_name
+  left join first_in fi on fi.unique_code = upper(trim(i.unique_id))
   where public.is_approved()
     and i.deleted_at is null
     and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
-  order by i.created_at asc;
+  order by coalesce(fi.occurred_at, i.created_at) asc;
 $$;
 
 revoke all on function public.get_inventory_listing() from anon, public;
@@ -3148,10 +3169,10 @@ begin
     else
       insert into public.items (
         locator_id, item_name, qty, unique_id, is_manual, md_date,
-        user_nik, user_name, status, keterangan
+        user_nik, user_name, status, keterangan, created_at
       ) values (
         p_to_locator_id, v_item.item_name, p_qty, null, v_item.is_manual, v_item.md_date,
-        v_user_nik, v_user_name, 'in_storage', v_move_note
+        v_user_nik, v_user_name, 'in_storage', v_move_note, v_item.created_at
       );
     end if;
   end if;

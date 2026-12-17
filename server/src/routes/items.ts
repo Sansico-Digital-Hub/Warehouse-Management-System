@@ -454,7 +454,43 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/inventory/listing', { preHandler: requireOperational }, async (request) => {
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
-      client.query('select * from public.get_inventory_listing()')
+      client.query(
+        `with active_uniques as (
+           select distinct upper(trim(i.unique_id)) as unique_code
+           from public.items i
+           where i.deleted_at is null
+             and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+             and nullif(trim(coalesce(i.unique_id, '')), '') is not null
+         ),
+         first_in as (
+           select
+             upper(trim(coalesce(le.payload ->> 'unique_code', ''))) as unique_code,
+             min(le.occurred_at) as occurred_at
+           from public.log_entry le
+           join active_uniques au
+             on au.unique_code = upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+           where le.event_type = 'IN'
+           group by upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+         )
+         select
+           i.id,
+           l.code as locator,
+           i.item_name as part,
+           coalesce(nullif(trim(pm.description), ''), 'na') as description,
+           i.qty,
+           i.keterangan,
+           i.unique_id as unique_code,
+           i.md_date,
+           i.is_manual,
+           coalesce(fi.occurred_at, i.created_at) as created_at
+         from public.items i
+         left join public.locators l on l.id = i.locator_id
+         left join public.parts_master pm on pm.part = i.item_name
+         left join first_in fi on fi.unique_code = upper(trim(i.unique_id))
+         where i.deleted_at is null
+           and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+         order by coalesce(fi.occurred_at, i.created_at) asc`
+      )
     )
     return rows
   })
