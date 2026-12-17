@@ -18,6 +18,7 @@ import {
   type BarcodeDataRow,
 } from '../../lib/api'
 import { downloadBarcodeTemplate, parseBarcodeWorkbook } from '../../lib/barcodeExcel'
+import { useVirtualRows } from '../../hooks/useVirtualRows'
 
 type ColumnKey = 'part' | 'description' | 'qty'
 
@@ -92,9 +93,19 @@ export function UpdateDataPage() {
     window.setTimeout(() => setNotice(null), 4000)
   }
 
+  const columnValues = useMemo(() => {
+    const map = {} as Record<ColumnKey, string[]>
+    for (const column of FILTER_COLUMNS) {
+      const set = new Set<string>()
+      for (const row of rows) set.add(columnValue(row, column))
+      map[column] = Array.from(set)
+    }
+    return map
+  }, [rows])
+
   const valuesForColumn = useCallback(
-    (column: ColumnKey) => [...new Set(rows.map((row) => columnValue(row, column)))],
-    [rows]
+    (column: ColumnKey) => columnValues[column],
+    [columnValues]
   )
 
   const hasActiveFilter = globalSearch.trim().length > 0 || Object.keys(filters).length > 0
@@ -336,11 +347,21 @@ export function UpdateDataPage() {
     }
   }
 
-  const popoverValues = popover
-    ? valuesForColumn(popover.column).filter((value) =>
-        value.toLowerCase().includes(popover.search.trim().toLowerCase())
-      )
-    : []
+  const popoverValues = useMemo(
+    () =>
+      popover
+        ? valuesForColumn(popover.column).filter((value) =>
+          value.toLowerCase().includes(popover.search.trim().toLowerCase())
+        )
+        : [],
+    [popover, valuesForColumn]
+  )
+
+  const virtual = useVirtualRows({
+    count: filtered.length,
+    rowHeight: 36,
+    overscan: 12,
+  })
   const allPopoverValuesSelected =
     popover !== null &&
     popoverValues.length > 0 &&
@@ -473,7 +494,11 @@ export function UpdateDataPage() {
 
         {/* Table (scrollable body, sticky header) */}
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-md border border-slate-300 bg-white">
-          <div className="flex-1 min-h-0 overflow-auto">
+          <div
+            ref={virtual.containerRef}
+            onScroll={virtual.onScroll}
+            className="flex-1 min-h-0 overflow-auto"
+          >
             <table className="w-full min-w-[720px] text-left text-xs">
               <thead className="sticky top-0 z-10 border-b border-slate-300 bg-slate-50 shadow-[inset_0_-1px_0_#cbd5e1]">
                 <tr>
@@ -561,7 +586,14 @@ export function UpdateDataPage() {
                     </td>
                   </tr>
                 ) : (
-                  filtered.map((row, index) => {
+                  <>
+                    {virtual.padTop > 0 && (
+                      <tr aria-hidden="true" style={{ height: virtual.padTop, borderTopWidth: 0 }}>
+                        <td colSpan={6} style={{ padding: 0 }} />
+                      </tr>
+                    )}
+                    {filtered.slice(virtual.start, virtual.end).map((row, offset) => {
+                    const index = virtual.start + offset
                     const isEditing = editingPart === row.part
                     return (
                       <tr key={row.part} className="h-9 hover:bg-slate-50">
@@ -662,7 +694,13 @@ export function UpdateDataPage() {
                         )}
                       </tr>
                     )
-                  })
+                  })}
+                    {virtual.padBottom > 0 && (
+                      <tr aria-hidden="true" style={{ height: virtual.padBottom, borderTopWidth: 0 }}>
+                        <td colSpan={6} style={{ padding: 0 }} />
+                      </tr>
+                    )}
+                  </>
                 )}
               </tbody>
             </table>

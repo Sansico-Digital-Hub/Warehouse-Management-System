@@ -15,6 +15,7 @@ import {
 } from '../../lib/api'
 import { exportToExcel } from '../../lib/exportExcel'
 import { useToday } from '../../hooks/useToday'
+import { useVirtualRows } from '../../hooks/useVirtualRows'
 import {
   EXPIRED_LABEL,
   isExpired,
@@ -96,7 +97,7 @@ export function AdminPage() {
     setLastSyncTime(`${hh}:${mm} UTC+7`)
   }
 
-  // Load all locators & all items
+  // Load all locators & all items (initial load)
   const loadData = useCallback(async () => {
     try {
       const [locSummary, allItemsData] = await Promise.all([
@@ -117,6 +118,17 @@ export function AdminPage() {
   useEffect(() => {
     void loadData()
   }, [loadData])
+
+  // Lightweight refresh used by polling: summary only, no full item list.
+  const refreshSummaries = useCallback(async () => {
+    try {
+      const locSummary = await getLocatorSummaries()
+      setLocators(locSummary)
+      updateSyncTimestamp()
+    } catch (err: unknown) {
+      console.error('Failed to refresh locator summaries:', err)
+    }
+  }, [])
 
   const loadMonitoring = useCallback(async () => {
     setLoadingMonitoring(true)
@@ -143,17 +155,17 @@ export function AdminPage() {
     const refresh = () => {
       if (document.visibilityState !== 'visible') return
       void loadMonitoring()
-      void loadData()
+      void refreshSummaries()
     }
 
-    const interval = window.setInterval(refresh, 10_000)
+    const interval = window.setInterval(refresh, 30_000)
     document.addEventListener('visibilitychange', refresh)
 
     return () => {
       window.clearInterval(interval)
       document.removeEventListener('visibilitychange', refresh)
     }
-  }, [loadMonitoring, loadData])
+  }, [loadMonitoring, refreshSummaries])
 
   // Load items for active locator
   const loadActiveLocatorItems = useCallback(async () => {
@@ -183,6 +195,17 @@ export function AdminPage() {
   )
   const checkIsManual = useCallback((item: MdItemLike) => isManualItem(item), [])
 
+  const itemsByLocator = useMemo(() => {
+    const map = new Map<string, (Item & { locators: { code: string } | null })[]>()
+    for (const item of allItems) {
+      if (!item.locator_id) continue
+      const bucket = map.get(item.locator_id)
+      if (bucket) bucket.push(item)
+      else map.set(item.locator_id, [item])
+    }
+    return map
+  }, [allItems])
+
   const filteredLocators = useMemo(() => {
     const q = searchQuery.toLowerCase().trim()
     if (!q) return locators
@@ -190,15 +213,16 @@ export function AdminPage() {
     return locators.filter((loc) => {
       const matchCode = loc.code.toLowerCase().includes(q)
       const matchDesc = loc.description ? loc.description.toLowerCase().includes(q) : false
-      const matchItems = allItems.some(
+      if (matchCode || matchDesc) return true
+      const locItems = itemsByLocator.get(loc.id)
+      if (!locItems) return false
+      return locItems.some(
         (it) =>
-          it.locator_id === loc.id &&
-          (it.item_name.toLowerCase().includes(q) ||
-            (it.unique_id?.toLowerCase().includes(q) ?? false))
+          it.item_name.toLowerCase().includes(q) ||
+          (it.unique_id?.toLowerCase().includes(q) ?? false)
       )
-      return matchCode || matchDesc || matchItems
     })
-  }, [locators, searchQuery, allItems])
+  }, [locators, searchQuery, itemsByLocator])
 
   const filteredActiveItems = useMemo(() => {
     const q = searchQuery.toLowerCase().trim()
@@ -212,33 +236,40 @@ export function AdminPage() {
   }, [locatorItems, searchQuery, activeLocator])
 
   const statsSummary = useMemo(() => {
-    const totalQty = allItems.reduce((sum, it) => sum + (it.qty || 0), 0)
-    const expiredCount = allItems.filter(checkIsExpired).length
-    const manualCount = allItems.filter(checkIsManual).length
+    let totalItems = 0
+    let totalQty = 0
+    let expiredCount = 0
+    let manualCount = 0
+    for (const loc of locators) {
+      totalItems += loc.item_count
+      totalQty += loc.total_qty
+      expiredCount += loc.expired_count
+      manualCount += loc.manual_count
+    }
     return {
       totalLocators: locators.length,
-      totalItems: allItems.length,
+      totalItems,
       totalQty,
       expiredCount,
       manualCount,
     }
-  }, [locators, allItems, checkIsExpired, checkIsManual])
+  }, [locators])
 
   const getLocatorStats = useCallback(
-    (locId: string) => {
-      const locItems = allItems.filter((i) => i.locator_id === locId)
-      const totalQty = locItems.reduce((sum, i) => sum + (i.qty || 0), 0)
-      const expiredCount = locItems.filter(checkIsExpired).length
-      const manualCount = locItems.filter(checkIsManual).length
-      return {
-        count: locItems.length,
-        totalQty,
-        expiredCount,
-        manualCount,
-      }
-    },
-    [allItems, checkIsExpired, checkIsManual]
+    (loc: LocatorSummary) => ({
+      count: loc.item_count,
+      totalQty: loc.total_qty,
+      expiredCount: loc.expired_count,
+      manualCount: loc.manual_count,
+    }),
+    []
   )
+
+  const itemsVirtual = useVirtualRows({
+    count: filteredActiveItems.length,
+    rowHeight: 52,
+    overscan: 10,
+  })
 
   const filteredEvents = useMemo(() => {
     if (shiftFilter === 'all') return monitoringEvents
@@ -608,7 +639,7 @@ export function AdminPage() {
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
                 {filteredLocators.map((loc) => {
-                  const stats = getLocatorStats(loc.id)
+                  const stats = getLocatorStats(loc)
                   const isFull = loc.available_capacity <= 0
                   return (
                     <article
@@ -716,7 +747,7 @@ export function AdminPage() {
 
               <div className="divide-y divide-slate-100 max-h-[700px] overflow-y-auto">
                 {filteredLocators.map((loc) => {
-                  const stats = getLocatorStats(loc.id)
+                  const stats = getLocatorStats(loc)
                   const isActive = activeLocatorId === loc.id
                   const isFull = loc.available_capacity <= 0
                   return (
@@ -861,9 +892,13 @@ export function AdminPage() {
                 </button>
               </div>
 
-              <div className="overflow-x-auto">
+              <div
+                ref={itemsVirtual.containerRef}
+                onScroll={itemsVirtual.onScroll}
+                className="overflow-auto max-h-[640px]"
+              >
                 <table className="w-full text-left border-collapse">
-                  <thead>
+                  <thead className="sticky top-0 z-10 bg-white">
                     <tr className="bg-slate-50/80 border-b border-slate-200/80">
                       <th className="py-3 pl-5 pr-3 text-xs font-bold text-slate-500 uppercase tracking-wider">
                         Locator
@@ -903,67 +938,79 @@ export function AdminPage() {
                         </td>
                       </tr>
                     ) : (
-                      filteredActiveItems.map((item) => {
-                        const itemExpired = checkIsExpired(item)
-                        const isManual = checkIsManual(item)
+                      <>
+                        {itemsVirtual.padTop > 0 && (
+                          <tr aria-hidden="true" style={{ height: itemsVirtual.padTop, borderTopWidth: 0 }}>
+                            <td colSpan={5} style={{ padding: 0 }} />
+                          </tr>
+                        )}
+                        {filteredActiveItems.slice(itemsVirtual.start, itemsVirtual.end).map((item) => {
+                          const itemExpired = checkIsExpired(item)
+                          const isManual = checkIsManual(item)
 
-                        return (
-                          <tr
-                            key={item.id}
-                            className={`transition-colors ${
-                              itemExpired ? 'bg-red-50 hover:bg-red-100/70' : 'hover:bg-slate-50/70'
-                            }`}
-                          >
-                            <td className="py-3.5 pl-5 pr-3 whitespace-nowrap">
-                              <span className="px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono text-xs font-bold text-[#1E3A8A]">
-                                {activeLocator.code}
-                              </span>
-                            </td>
+                          return (
+                            <tr
+                              key={item.id}
+                              className={`transition-colors ${
+                                itemExpired ? 'bg-red-50 hover:bg-red-100/70' : 'hover:bg-slate-50/70'
+                              }`}
+                            >
+                              <td className="py-3.5 pl-5 pr-3 whitespace-nowrap">
+                                <span className="px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono text-xs font-bold text-[#1E3A8A]">
+                                  {activeLocator.code}
+                                </span>
+                              </td>
 
-                            <td className="py-3.5 px-3 whitespace-nowrap">
-                              <div className="flex items-center gap-2">
+                              <td className="py-3.5 px-3 whitespace-nowrap">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className={`font-bold text-sm ${
+                                      itemExpired ? 'text-red-800' : 'text-slate-900'
+                                    }`}
+                                  >
+                                    {item.item_name}
+                                  </span>
+                                  {itemExpired && (
+                                    <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 font-bold text-[10px] tracking-wide">
+                                      {EXPIRED_LABEL}
+                                    </span>
+                                  )}
+                                  {isManual && (
+                                    <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold text-[10px]">
+                                      Manual
+                                    </span>
+                                  )}
+                                </div>
+                              </td>
+
+                              <td className="py-3.5 px-3 font-mono text-xs text-slate-600 whitespace-nowrap">
+                                {item.unique_id ?? '-'}
+                              </td>
+
+                              <td className="py-3.5 px-3 text-right whitespace-nowrap">
                                 <span
-                                  className={`font-bold text-sm ${
-                                    itemExpired ? 'text-red-800' : 'text-slate-900'
+                                  className={`px-2.5 py-0.5 rounded-full font-mono text-xs font-bold ${
+                                    itemExpired
+                                      ? 'bg-red-100 text-red-800 border border-red-300'
+                                      : 'bg-blue-100 text-blue-800'
                                   }`}
                                 >
-                                  {item.item_name}
+                                  {formatNumber(item.qty)} pcs
                                 </span>
-                                {itemExpired && (
-                                  <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 font-bold text-[10px] tracking-wide">
-                                    {EXPIRED_LABEL}
-                                  </span>
-                                )}
-                                {isManual && (
-                                  <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold text-[10px]">
-                                    Manual
-                                  </span>
-                                )}
-                              </div>
-                            </td>
+                              </td>
 
-                            <td className="py-3.5 px-3 font-mono text-xs text-slate-600 whitespace-nowrap">
-                              {item.unique_id ?? '-'}
-                            </td>
-
-                            <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-full font-mono text-xs font-bold ${
-                                  itemExpired
-                                    ? 'bg-red-100 text-red-800 border border-red-300'
-                                    : 'bg-blue-100 text-blue-800'
-                                }`}
-                              >
-                                {formatNumber(item.qty)} pcs
-                              </span>
-                            </td>
-
-                            <td className="py-3.5 pl-3 pr-5 text-xs text-slate-500 font-mono whitespace-nowrap">
-                              {formatTime(item.created_at)}
-                            </td>
+                              <td className="py-3.5 pl-3 pr-5 text-xs text-slate-500 font-mono whitespace-nowrap">
+                                {formatTime(item.created_at)}
+                              </td>
+                            </tr>
+                          )
+                        })}
+                        {itemsVirtual.padBottom > 0 && (
+                          <tr aria-hidden="true" style={{ height: itemsVirtual.padBottom, borderTopWidth: 0 }}>
+                            <td colSpan={5} style={{ padding: 0 }} />
                           </tr>
-                        )
-                      })
+                        )}
+                      </>
                     )}
                   </tbody>
                 </table>

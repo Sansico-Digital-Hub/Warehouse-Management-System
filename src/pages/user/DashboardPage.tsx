@@ -4,7 +4,7 @@ import { Html5Qrcode } from 'html5-qrcode'
 import { useAuth } from '../../contexts/AuthContext'
 import {
   getPartsMaster,
-  submitOutScan,
+  submitOutScanBatch,
 } from '../../lib/api'
 import { parseScan } from '../../lib/parser'
 import { normaliseScanLocator } from '../../lib/scanFlow'
@@ -279,38 +279,40 @@ export function DashboardPage() {
     setQueue((prev) => prev.filter((item) => item.key !== key))
   }
 
-  // Submit every queued item. Each RPC resolves the source locator by unique
-  // and removes the item from that locator. Transient failures stay in queue;
-  // permanent rejections are removed and surfaced.
+  // Submit every queued item in a single batch request. Each item resolves
+  // the source locator by unique and removes it from that locator. Failed
+  // items stay in the queue so the user can retry or remove them.
   const submitOutQueue = async () => {
     const workingQueue = queueRef.current
     if (workingQueue.length === 0 || isSubmitting) return
 
     setIsSubmitting(true)
     const succeededKeys = new Set<string>()
-    const transientKeys = new Set<string>()
     const failures: string[] = []
 
     try {
-      for (const item of workingQueue) {
-        try {
-          await submitOutScan({
-            part: item.part,
-            qty: item.qty,
-            unique: item.unique,
-          })
+      const results = await submitOutScanBatch(
+        workingQueue.map((item) => ({
+          part: item.part,
+          qty: item.qty,
+          unique: item.unique,
+        }))
+      )
+
+      for (const result of results) {
+        const item = workingQueue[result.index]
+        if (!item) continue
+        if (result.ok) {
           succeededKeys.add(item.key)
           submittedKeysRef.current.add(item.key)
-        } catch (err: unknown) {
-          failures.push(
-            `${item.part}: ${err instanceof Error ? err.message : 'Failed to save to database.'}`
-          )
+        } else {
+          failures.push(`${item.part}: ${result.error ?? 'Failed to save to database.'}`)
         }
       }
 
-      setQueue((prev) =>
-        prev.filter((item) => transientKeys.has(item.key) && !succeededKeys.has(item.key))
-      )
+      if (succeededKeys.size > 0) {
+        setQueue((prev) => prev.filter((item) => !succeededKeys.has(item.key)))
+      }
 
       if (failures.length > 0) {
         playErrorTone()
@@ -318,13 +320,19 @@ export function DashboardPage() {
           'error',
           `${failures.length} item${failures.length === 1 ? '' : 's'} failed - ${failures[0]}`
         )
-      } else {
+      } else if (succeededKeys.size > 0) {
         playSuccessBeep()
         showScanToast(
           'success',
           `${succeededKeys.size} item${succeededKeys.size === 1 ? '' : 's'} submitted!`
         )
       }
+    } catch (err: unknown) {
+      playErrorTone()
+      showScanToast(
+        'error',
+        err instanceof Error ? err.message : 'Failed to submit queue.'
+      )
     } finally {
       setIsSubmitting(false)
       scanInputRef.current?.focus()

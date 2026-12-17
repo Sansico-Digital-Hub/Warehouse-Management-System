@@ -1,5 +1,6 @@
 import Fastify from 'fastify'
 import cookie from '@fastify/cookie'
+import compress from '@fastify/compress'
 import { ZodError } from 'zod'
 import { config } from './config.js'
 import { pool } from './db.js'
@@ -36,6 +37,12 @@ export async function buildApp() {
   })
 
   await app.register(cookie)
+
+  await app.register(compress, {
+    global: true,
+    threshold: 1024,
+    encodings: ['gzip', 'deflate'],
+  })
 
   app.addHook('onRequest', async (request) => {
     if (!MUTATING_METHODS.has(request.method)) return

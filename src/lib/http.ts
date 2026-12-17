@@ -108,9 +108,19 @@ async function request<T>(
   return (text ? (JSON.parse(text) as T) : undefined) as T
 }
 
+const inFlightGets = new Map<string, Promise<unknown>>()
+
 export const http = {
-  get: <T>(path: string, query?: Record<string, QueryValue>) =>
-    request<T>('GET', path, { query }),
+  get: <T>(path: string, query?: Record<string, QueryValue>) => {
+    const key = buildUrl(path, query)
+    const existing = inFlightGets.get(key)
+    if (existing) return existing as Promise<T>
+    const promise = request<T>('GET', path, { query }).finally(() => {
+      inFlightGets.delete(key)
+    })
+    inFlightGets.set(key, promise)
+    return promise
+  },
   post: <T>(path: string, body?: unknown) => request<T>('POST', path, { body }),
   authPost: <T>(path: string, body?: unknown) =>
     request<T>('POST', path, { body, allowRetry: false }),

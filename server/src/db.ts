@@ -31,8 +31,11 @@ export async function withUser<T>(
   const client = await pool.connect()
   try {
     await client.query('begin')
-    await client.query('set local role authenticated')
-    await client.query("select set_config('app.current_user_id', $1, true)", [userId])
+    // Combine role + user id setup into a single round-trip.
+    await client.query(
+      "select set_config('role', 'authenticated', true), set_config('app.current_user_id', $1, true)",
+      [userId]
+    )
     const result = await fn(client)
     await client.query('commit')
     return result

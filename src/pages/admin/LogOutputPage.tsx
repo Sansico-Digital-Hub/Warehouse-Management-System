@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type MouseEvent,
 } from 'react'
@@ -9,6 +10,7 @@ import { getLogData, type ExportRow } from '../../lib/api'
 import { EXPIRED_LABEL } from '../../lib/md'
 import { exportRowsToExcel } from '../../lib/exportExcel'
 import { useAuth } from '../../contexts/AuthContext'
+import { useVirtualRows } from '../../hooks/useVirtualRows'
 
 type ColumnKey = keyof ExportRow
 
@@ -98,21 +100,29 @@ export function LogOutputPage() {
 
   const canSeeUserStatus = Boolean(user?.isAdmin || user?.isSuperAdmin)
 
+  const initialLoadRef = useRef(true)
+  const requestSeqRef = useRef(0)
+
   const loadData = useCallback(async () => {
-    setIsLoading(true)
+    if (initialLoadRef.current) setIsLoading(true)
     setError(null)
+    const requestId = ++requestSeqRef.current
     try {
       const data = await getLogData({
         from: from ? rangeStart(from) : undefined,
         to: to ? rangeEnd(to) : undefined,
         markDeletedUsers: canSeeUserStatus,
       })
-      // Data terbaru di paling atas (asumsi getLogData mengembalikan ascending)
+      if (requestId !== requestSeqRef.current) return
       setRows(data)
     } catch (err) {
+      if (requestId !== requestSeqRef.current) return
       setError(err instanceof Error ? err.message : 'Failed to load log')
     } finally {
-      setIsLoading(false)
+      if (requestId === requestSeqRef.current) {
+        initialLoadRef.current = false
+        setIsLoading(false)
+      }
     }
   }, [from, to, canSeeUserStatus])
 
@@ -127,7 +137,7 @@ export function LogOutputPage() {
       void loadData()
     }
 
-    const interval = window.setInterval(refresh, 10_000)
+    const interval = window.setInterval(refresh, 30_000)
     document.addEventListener('visibilitychange', refresh)
 
     return () => {
@@ -142,9 +152,19 @@ export function LogOutputPage() {
     return () => window.clearTimeout(timer)
   }, [toast])
 
+  const columnValues = useMemo(() => {
+    const map = {} as Record<ColumnKey, string[]>
+    for (const column of TABLE_COLUMNS) {
+      const set = new Set<string>()
+      for (const row of rows) set.add(String(row[column] ?? ''))
+      map[column] = Array.from(set)
+    }
+    return map
+  }, [rows])
+
   const valuesForColumn = useCallback(
-    (column: ColumnKey) => [...new Set(rows.map((row) => String(row[column] ?? '')))],
-    [rows]
+    (column: ColumnKey) => columnValues[column],
+    [columnValues]
   )
 
   const hasActiveFilter =
@@ -263,11 +283,21 @@ export function LogOutputPage() {
     }
   }
 
-  const popoverValues = popover
-    ? valuesForColumn(popover.column).filter((value) =>
-      value.toLowerCase().includes(popover.search.trim().toLowerCase())
-    )
-    : []
+  const popoverValues = useMemo(
+    () =>
+      popover
+        ? valuesForColumn(popover.column).filter((value) =>
+          value.toLowerCase().includes(popover.search.trim().toLowerCase())
+        )
+        : [],
+    [popover, valuesForColumn]
+  )
+
+  const virtual = useVirtualRows({
+    count: filteredRows.length,
+    rowHeight: 32,
+    overscan: 12,
+  })
   const allPopoverValuesSelected =
     popover !== null &&
     popoverValues.length > 0 &&
@@ -412,7 +442,11 @@ export function LogOutputPage() {
         </div>
 
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-md border border-slate-300 bg-white">
-          <div className="flex-1 min-h-0 overflow-auto">
+          <div
+            ref={virtual.containerRef}
+            onScroll={virtual.onScroll}
+            className="flex-1 min-h-0 overflow-auto"
+          >
             <table className="w-full min-w-max border-collapse text-left">
               <thead className="sticky top-0 z-10 bg-slate-50">
                 <tr className="border-b border-slate-200">
@@ -490,61 +524,74 @@ export function LogOutputPage() {
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.map((row, index) => {
-                    const isExpired = row.Status === EXPIRED_LABEL
-                    const isInactive = row.Status === 'Non-Active'
-                    return (
-                      <tr
-                        key={`${row.Unique || row.Part}-${row.Time}-${index}`}
-                        className={`h-8 ${isExpired
-                          ? 'bg-red-50 text-red-900 hover:bg-red-100'
-                          : isInactive
-                            ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                            : 'bg-white hover:bg-slate-50'
-                          }`}
-                      >
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap">
-                          {row.Part}
-                        </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
-                          {row.Qty}
-                        </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
-                          {row.Unique || '—'}
-                        </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
-                          {row.Locator}
-                        </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
-                          {row.Time}
-                        </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap">
-                          {row.Notes || '—'}
-                        </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
-                          {row.MD || '—'}
-                        </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 whitespace-nowrap">
-                          <span
-                            className={`rounded px-2 py-0.5 text-[11px] font-semibold ${isExpired
-                              ? 'bg-red-600 text-white'
-                              : isInactive
-                                ? 'bg-slate-400 text-white'
-                                : 'bg-emerald-100 text-emerald-800'
-                              }`}
-                          >
-                            {statusLabel(row)}
-                          </span>
-                        </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
-                          {row.NIK || '—'}
-                        </td>
-                        <td className="px-2.5 py-1 text-xs whitespace-nowrap">
-                          {row['User Name'] || '—'}
-                        </td>
+                  <>
+                    {virtual.padTop > 0 && (
+                      <tr aria-hidden="true" style={{ height: virtual.padTop, borderTopWidth: 0 }}>
+                        <td colSpan={TABLE_COLUMNS.length} style={{ padding: 0 }} />
                       </tr>
-                    )
-                  })
+                    )}
+                    {filteredRows.slice(virtual.start, virtual.end).map((row, offset) => {
+                      const index = virtual.start + offset
+                      const isExpired = row.Status === EXPIRED_LABEL
+                      const isInactive = row.Status === 'Non-Active'
+                      return (
+                        <tr
+                          key={`${row.Unique || row.Part}-${row.Time}-${index}`}
+                          className={`h-8 ${isExpired
+                            ? 'bg-red-50 text-red-900 hover:bg-red-100'
+                            : isInactive
+                              ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                              : 'bg-white hover:bg-slate-50'
+                            }`}
+                        >
+                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap">
+                            {row.Part}
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
+                            {row.Qty}
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                            {row.Unique || '—'}
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                            {row.Locator}
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                            {row.Time}
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap">
+                            {row.Notes || '—'}
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                            {row.MD || '—'}
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1 whitespace-nowrap">
+                            <span
+                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${isExpired
+                                ? 'bg-red-600 text-white'
+                                : isInactive
+                                  ? 'bg-slate-400 text-white'
+                                  : 'bg-emerald-100 text-emerald-800'
+                                }`}
+                            >
+                              {statusLabel(row)}
+                            </span>
+                          </td>
+                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                            {row.NIK || '—'}
+                          </td>
+                          <td className="px-2.5 py-1 text-xs whitespace-nowrap">
+                            {row['User Name'] || '—'}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                    {virtual.padBottom > 0 && (
+                      <tr aria-hidden="true" style={{ height: virtual.padBottom, borderTopWidth: 0 }}>
+                        <td colSpan={TABLE_COLUMNS.length} style={{ padding: 0 }} />
+                      </tr>
+                    )}
+                  </>
                 )}
               </tbody>
             </table>

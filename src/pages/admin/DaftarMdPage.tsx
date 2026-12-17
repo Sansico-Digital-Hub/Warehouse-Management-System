@@ -10,6 +10,7 @@ import {
   isExpired,
   isManualItem,
 } from '../../lib/md'
+import { useVirtualRows } from '../../hooks/useVirtualRows'
 
 export function DaftarMdPage() {
   const navigate = useNavigate()
@@ -59,6 +60,12 @@ export function DaftarMdPage() {
         )
       })
   }, [allItems, today, searchQuery])
+
+  const virtual = useVirtualRows({
+    count: expiredItems.length,
+    rowHeight: 70,
+    overscan: 10,
+  })
 
   return (
     <>
@@ -155,8 +162,15 @@ export function DaftarMdPage() {
               </p>
             </div>
           ) : (
-            <div className="divide-y divide-slate-100">
-              {expiredItems.map((it) => (
+            <div
+              ref={virtual.containerRef}
+              onScroll={virtual.onScroll}
+              className="max-h-[calc(100vh-320px)] overflow-y-auto divide-y divide-slate-100"
+            >
+              {virtual.padTop > 0 && (
+                <div aria-hidden="true" style={{ height: virtual.padTop, borderTopWidth: 0 }} />
+              )}
+              {expiredItems.slice(virtual.start, virtual.end).map((it) => (
                 <div
                   key={it.id}
                   onClick={() => navigate(`/admin?locator=${it.locatorId}`)}
@@ -189,6 +203,9 @@ export function DaftarMdPage() {
                   </div>
                 </div>
               ))}
+              {virtual.padBottom > 0 && (
+                <div aria-hidden="true" style={{ height: virtual.padBottom, borderTopWidth: 0 }} />
+              )}
             </div>
           )}
         </div>

@@ -1,6 +1,6 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
-import { ApiError } from '../errors.js'
+import { ApiError, mapPgError } from '../errors.js'
 import { withUser } from '../db.js'
 import { authUser, requireOperational } from '../auth/middleware.js'
 
@@ -15,6 +15,11 @@ const updateItemSchema = z.object({
 })
 
 const bulkDeleteSchema = z.object({ ids: z.array(z.string().uuid()).min(1) })
+
+const bulkThrowSchema = z.object({
+  ids: z.array(z.string().uuid()).min(1).max(1000),
+  reason: z.string().trim().min(1),
+})
 
 const findStockQuery = z.object({
   locator_id: z.string().uuid(),
@@ -90,6 +95,18 @@ const outScanSchema = z.object({
   locatorId: z.string().uuid().nullable().optional(),
 })
 
+const outScanBatchSchema = z.object({
+  items: z.array(outScanSchema).min(1).max(1000),
+})
+
+interface OutScanBatchResult {
+  index: number
+  ok: boolean
+  id?: string | null
+  error?: string
+  code?: string
+}
+
 const ITEM_COLUMNS: Record<string, string> = {
   item_name: 'item_name',
   qty: 'qty',
@@ -124,7 +141,8 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
       client.query(
-        `select i.*,
+        `select i.id, i.locator_id, i.item_name, i.unique_id, i.qty,
+                i.md_date, i.is_manual, i.status, i.created_at,
                 case when l.id is null then null
                      else json_build_object('code', l.code)
                 end as locators
@@ -173,7 +191,9 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
 
     const { rows } = await withUser(user.id, (client) =>
       client.query(
-        `select i.*, json_build_object('code', l.code) as locators
+        `select i.id, i.item_name, i.qty, i.unique_id, i.created_at,
+                i.keterangan, i.md_date, i.is_manual, i.user_nik, i.user_name,
+                json_build_object('code', l.code) as locators
            from public.items i
            left join public.locators l on l.id = i.locator_id
           where i.deleted_at is null
@@ -191,27 +211,26 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     const from = query.from ?? null
     const to = query.to ?? null
 
-    const { standard, throws, throwLogs } = await withUser(user.id, async (client) => {
+    const { standard, throwLogs } = await withUser(user.id, async (client) => {
+      // Single combined query (deduplicated by id on the client): regular
+      // rows filtered by created_at plus THROW rows filtered by updated_at.
       const standardResult = await client.query(
         `select i.*, json_build_object('code', l.code) as locators
            from public.items i
            left join public.locators l on l.id = i.locator_id
           where i.deleted_at is null
-            and ($1::timestamptz is null or i.created_at >= $1)
-            and ($2::timestamptz is null or i.created_at <= $2)
+            and (
+              (
+                ($1::timestamptz is null or i.created_at >= $1)
+                and ($2::timestamptz is null or i.created_at <= $2)
+              )
+              or (
+                i.keterangan ilike 'THROW'
+                and ($1::timestamptz is null or i.updated_at >= $1)
+                and ($2::timestamptz is null or i.updated_at <= $2)
+              )
+            )
           order by i.created_at desc`,
-        [from, to]
-      )
-
-      const throwResult = await client.query(
-        `select i.*, json_build_object('code', l.code) as locators
-           from public.items i
-           left join public.locators l on l.id = i.locator_id
-          where i.deleted_at is null
-            and i.keterangan ilike 'THROW'
-            and ($1::timestamptz is null or i.updated_at >= $1)
-            and ($2::timestamptz is null or i.updated_at <= $2)
-          order by i.updated_at desc`,
         [from, to]
       )
 
@@ -227,7 +246,6 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
 
       return {
         standard: standardResult.rows,
-        throws: throwResult.rows,
         throwLogs: throwLogResult.rows,
       }
     })
@@ -240,7 +258,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
       })
     }
 
-    return { ...{ standard, throws, throwLogs }, profiles }
+    return { standard, throws: [], throwLogs, profiles }
   })
 
   app.patch('/api/items/:id', { preHandler: requireOperational }, async (request) => {
@@ -354,6 +372,18 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
       ])
     )
     return rows[0]?.id ?? null
+  })
+
+  app.post('/api/items/bulk-throw', { preHandler: requireOperational }, async (request) => {
+    const body = bulkThrowSchema.parse(request.body)
+    const user = authUser(request)
+    const count = await withUser(user.id, async (client) => {
+      for (const id of body.ids) {
+        await client.query('select public.mark_item_throw($1, $2)', [id, body.reason])
+      }
+      return body.ids.length
+    })
+    return { count }
   })
 
   app.post('/api/items/throw-lot', { preHandler: requireOperational }, async (request, reply) => {
@@ -474,5 +504,31 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
       ])
     )
     return rows[0]?.id ?? null
+  })
+
+  app.post('/api/outbound/scan-batch', { preHandler: requireOperational }, async (request) => {
+    const body = outScanBatchSchema.parse(request.body)
+    const user = authUser(request)
+    const results: OutScanBatchResult[] = []
+
+    for (let index = 0; index < body.items.length; index += 1) {
+      const item = body.items[index]
+      try {
+        const { rows } = await withUser(user.id, (client) =>
+          client.query('select public.submit_out_scan($1, $2, $3, $4) as id', [
+            item.part,
+            item.qty,
+            item.unique ?? null,
+            item.locatorId ?? null,
+          ])
+        )
+        results.push({ index, ok: true, id: rows[0]?.id ?? null })
+      } catch (error) {
+        const mapped = mapPgError(error)
+        results.push({ index, ok: false, error: mapped.message, code: mapped.code })
+      }
+    }
+
+    return { results }
   })
 }

@@ -220,6 +220,51 @@ describe('API route integration & role matrix', () => {
     )
   })
 
+  it('batches throw and outbound scan requests', async () => {
+    const staffCookie = await cookieFor('staff')
+    const ids = [TARGET_ID, '00000000-0000-0000-0000-000000000003']
+
+    const throwRes = await app.inject({
+      method: 'POST',
+      url: '/api/items/bulk-throw',
+      headers: { cookie: staffCookie },
+      payload: { ids, reason: 'ZONK' },
+    })
+    expect(throwRes.statusCode).toBe(200)
+    expect(throwRes.json()).toEqual({ count: 2 })
+    expect(mockQuery).toHaveBeenCalledWith('select public.mark_item_throw($1, $2)', [
+      ids[0],
+      'ZONK',
+    ])
+    expect(mockQuery).toHaveBeenCalledWith('select public.mark_item_throw($1, $2)', [
+      ids[1],
+      'ZONK',
+    ])
+
+    mockQuery.mockReset()
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: 'trx-1' }], rowCount: 1 })
+    mockQuery.mockRejectedValueOnce(Object.assign(new Error('duplicate'), { code: '23505' }))
+
+    const batchRes = await app.inject({
+      method: 'POST',
+      url: '/api/outbound/scan-batch',
+      headers: { cookie: staffCookie },
+      payload: {
+        items: [
+          { part: 'PART-A', qty: 1, unique: 'U1' },
+          { part: 'PART-B', qty: 2, unique: 'U2' },
+        ],
+      },
+    })
+    expect(batchRes.statusCode).toBe(200)
+    expect(batchRes.json()).toEqual({
+      results: [
+        { index: 0, ok: true, id: 'trx-1' },
+        { index: 1, ok: false, error: 'Data sudah ada (duplikat).', code: '23505' },
+      ],
+    })
+  })
+
   it('rejects unknown RPCs and cross-origin mutations', async () => {
     const adminCookie = await cookieFor('admin')
 

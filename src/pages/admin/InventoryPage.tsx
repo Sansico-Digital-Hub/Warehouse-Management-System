@@ -6,12 +6,13 @@ import {
   type MouseEvent,
 } from 'react'
 import {
+  bulkMarkItemsThrow,
   getInventoryListing,
-  markItemThrow,
   type ExportRow,
   type InventoryListingRow,
 } from '../../lib/api'
 import { exportRowsToExcel } from '../../lib/exportExcel'
+import { useVirtualRows } from '../../hooks/useVirtualRows'
 
 type ColumnKey = 'locator' | 'part' | 'description' | 'qty'
 
@@ -77,9 +78,19 @@ export function InventoryPage() {
     return () => window.clearTimeout(timer)
   }, [toast])
 
+  const columnValues = useMemo(() => {
+    const map = {} as Record<ColumnKey, string[]>
+    for (const column of TABLE_COLUMNS) {
+      const set = new Set<string>()
+      for (const row of rows) set.add(String(row[column] ?? ''))
+      map[column] = Array.from(set)
+    }
+    return map
+  }, [rows])
+
   const valuesForColumn = useCallback(
-    (column: ColumnKey) => [...new Set(rows.map((row) => String(row[column] ?? '')))],
-    [rows]
+    (column: ColumnKey) => columnValues[column],
+    [columnValues]
   )
 
   const hasActiveFilter =
@@ -247,12 +258,11 @@ export function InventoryPage() {
       })
       return
     }
-    const count = selectedIds.size
+    const ids = [...selectedIds]
+    const count = ids.length
     setIsSubmitting(true)
     try {
-      for (const id of selectedIds) {
-        await markItemThrow(id, reason)
-      }
+      await bulkMarkItemsThrow(ids, reason)
       setSelectedIds(new Set())
       closeThrowModal()
       await loadData()
@@ -267,11 +277,21 @@ export function InventoryPage() {
     }
   }
 
-  const popoverValues = popover
-    ? valuesForColumn(popover.column).filter((value) =>
-      value.toLowerCase().includes(popover.search.trim().toLowerCase())
-    )
-    : []
+  const popoverValues = useMemo(
+    () =>
+      popover
+        ? valuesForColumn(popover.column).filter((value) =>
+          value.toLowerCase().includes(popover.search.trim().toLowerCase())
+        )
+        : [],
+    [popover, valuesForColumn]
+  )
+
+  const virtual = useVirtualRows({
+    count: filteredRows.length,
+    rowHeight: 32,
+    overscan: 12,
+  })
   const allPopoverValuesSelected =
     popover !== null &&
     popoverValues.length > 0 &&
@@ -404,7 +424,11 @@ export function InventoryPage() {
         </div>
 
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-md border border-slate-300 bg-white">
-          <div className="flex-1 min-h-0 overflow-auto">
+          <div
+            ref={virtual.containerRef}
+            onScroll={virtual.onScroll}
+            className="flex-1 min-h-0 overflow-auto"
+          >
             <table className="w-full min-w-max border-collapse text-left">
               <thead className="sticky top-0 z-10 bg-slate-50">
                 <tr className="border-b border-slate-200">
@@ -491,37 +515,49 @@ export function InventoryPage() {
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.map((row) => (
-                    <tr
-                      key={row.id}
-                      className={`h-8 ${selectedIds.has(row.id)
-                          ? 'bg-blue-50/60'
-                          : 'bg-white hover:bg-slate-50'
-                        }`}
-                    >
-                      <td className="border-r border-slate-200 px-2 py-1 text-center">
-                        <input
-                          type="checkbox"
-                          checked={selectedIds.has(row.id)}
-                          onChange={(event) => toggleRow(row.id, event.target.checked)}
-                          aria-label={`Select ${row.part}`}
-                          className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A8A]"
-                        />
-                      </td>
-                      <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
-                        {row.locator}
-                      </td>
-                      <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap">
-                        {row.part}
-                      </td>
-                      <td className="border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap">
-                        {row.description || '—'}
-                      </td>
-                      <td className="px-2.5 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
-                        {formatNumber(row.qty)}
-                      </td>
-                    </tr>
-                  ))
+                  <>
+                    {virtual.padTop > 0 && (
+                      <tr aria-hidden="true" style={{ height: virtual.padTop, borderTopWidth: 0 }}>
+                        <td colSpan={TABLE_COLUMNS.length + 1} style={{ padding: 0 }} />
+                      </tr>
+                    )}
+                    {filteredRows.slice(virtual.start, virtual.end).map((row) => (
+                      <tr
+                        key={row.id}
+                        className={`h-8 ${selectedIds.has(row.id)
+                            ? 'bg-blue-50/60'
+                            : 'bg-white hover:bg-slate-50'
+                          }`}
+                      >
+                        <td className="border-r border-slate-200 px-2 py-1 text-center">
+                          <input
+                            type="checkbox"
+                            checked={selectedIds.has(row.id)}
+                            onChange={(event) => toggleRow(row.id, event.target.checked)}
+                            aria-label={`Select ${row.part}`}
+                            className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A8A]"
+                          />
+                        </td>
+                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                          {row.locator}
+                        </td>
+                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap">
+                          {row.part}
+                        </td>
+                        <td className="border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap">
+                          {row.description || '—'}
+                        </td>
+                        <td className="px-2.5 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
+                          {formatNumber(row.qty)}
+                        </td>
+                      </tr>
+                    ))}
+                    {virtual.padBottom > 0 && (
+                      <tr aria-hidden="true" style={{ height: virtual.padBottom, borderTopWidth: 0 }}>
+                        <td colSpan={TABLE_COLUMNS.length + 1} style={{ padding: 0 }} />
+                      </tr>
+                    )}
+                  </>
                 )}
               </tbody>
             </table>

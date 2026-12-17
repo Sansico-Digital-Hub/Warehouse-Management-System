@@ -567,6 +567,15 @@ export async function markItemThrow(itemId: string, note?: string): Promise<stri
   return result ?? ''
 }
 
+export async function bulkMarkItemsThrow(ids: string[], reason: string): Promise<number> {
+  if (ids.length === 0) return 0
+  const result = await http.post<{ count: number }>('/api/items/bulk-throw', {
+    ids,
+    reason,
+  })
+  return result?.count ?? ids.length
+}
+
 export async function throwLot(params: {
   part: string
   qty: number
@@ -873,4 +882,23 @@ export async function submitOutScan(params: SubmitOutScanInput): Promise<string>
     locatorId: params.locatorId ?? null,
   })
   return id ?? ''
+}
+
+export interface OutScanBatchResult {
+  index: number
+  ok: boolean
+  id?: string | null
+  error?: string
+  code?: string
+}
+
+export async function submitOutScanBatch(
+  items: SubmitOutScanInput[]
+): Promise<OutScanBatchResult[]> {
+  if (items.length === 0) return []
+  const result = await http.post<{ results: OutScanBatchResult[] }>(
+    '/api/outbound/scan-batch',
+    { items }
+  )
+  return result?.results ?? []
 }
