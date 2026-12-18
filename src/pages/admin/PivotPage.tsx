@@ -393,7 +393,7 @@ export function PivotPage({
                           onClick={() => handleSelectSuggestion(item.part)}
                           className={`w-full px-4 py-2.5 text-left transition-colors flex items-center justify-between gap-3 ${
                             isSelected
-                              ? 'bg-blue-50/90 text-[#1E3A8A]'
+                              ? 'bg-blue-50 text-[#1E3A8A]'
                               : 'bg-white hover:bg-slate-50 text-slate-800'
                           }`}
                         >
@@ -646,7 +646,7 @@ export function PivotPage({
                         onClick={() => handleSelectSuggestion(item.part)}
                         className={`w-full px-4 py-2.5 text-left transition-colors flex items-center justify-between gap-3 ${
                           isSelected
-                            ? 'bg-blue-50/90 text-[#1E3A8A]'
+                            ? 'bg-blue-50 text-[#1E3A8A]'
                             : 'bg-white hover:bg-slate-50 text-slate-800'
                         }`}
                       >

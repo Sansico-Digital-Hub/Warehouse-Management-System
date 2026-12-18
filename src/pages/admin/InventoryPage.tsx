@@ -597,7 +597,7 @@ export function InventoryPage() {
                       <tr
                         key={row.id}
                         className={`h-8 ${selectedIds.has(row.id)
-                            ? 'bg-blue-50/60'
+                            ? 'bg-blue-50'
                             : 'bg-white hover:bg-slate-50'
                           }`}
                       >

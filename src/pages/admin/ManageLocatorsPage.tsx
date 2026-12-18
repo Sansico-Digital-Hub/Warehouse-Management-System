@@ -277,7 +277,7 @@ export function ManageLocatorsPage() {
                         onClick={(event) => handleRowClick(event, row)}
                         aria-selected={isSelected}
                         className={`h-9 cursor-pointer select-none ${
-                          isSelected ? 'bg-blue-50/60' : 'bg-white hover:bg-slate-50'
+                          isSelected ? 'bg-blue-50' : 'bg-white hover:bg-slate-50'
                         }`}
                       >
                         <td className="border-r border-slate-200 px-2.5 py-1 text-left font-mono text-[11px] font-bold text-slate-900 whitespace-nowrap">

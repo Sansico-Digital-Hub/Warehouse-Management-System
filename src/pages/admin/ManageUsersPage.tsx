@@ -364,16 +364,16 @@ export function ManageUsersPage() {
                           isSelf ? 'cursor-default' : 'cursor-pointer'
                         } ${
                           isSelected
-                            ? 'bg-blue-50/60'
+                            ? 'bg-blue-50'
                             : row.approved
                               ? 'bg-white hover:bg-slate-50'
                               : 'bg-amber-50/60 hover:bg-amber-50'
                         }`}
                       >
-                        <td className="border-r border-slate-200 px-2.5 py-1 text-left font-semibold text-slate-900 whitespace-nowrap">
+                        <td className="border-r border-slate-200 px-2.5 py-1 text-left text-xs font-semibold text-slate-900 whitespace-nowrap">
                           {row.name}
                         </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 text-left font-mono text-[11px] text-slate-600 whitespace-nowrap">
+                        <td className="border-r border-slate-200 px-2.5 py-1 text-left text-xs text-slate-600 whitespace-nowrap">
                           {row.nik}
                         </td>
                         <td className="border-r border-slate-200 px-2.5 py-1 text-left whitespace-nowrap">
@@ -384,7 +384,7 @@ export function ManageUsersPage() {
                             onChange={(event) =>
                               void update(row, row.approved, event.target.value as UserRole)
                             }
-                            className={`cursor-pointer rounded-lg border px-2 py-1 text-[10px] font-bold uppercase disabled:cursor-not-allowed disabled:opacity-50 ${roleSelectClass(row.role)}`}
+                            className={`cursor-pointer rounded-lg border px-2 py-1 text-xs font-bold uppercase disabled:cursor-not-allowed disabled:opacity-50 ${roleSelectClass(row.role)}`}
                           >
                             {ROLE_OPTIONS.map((option) => (
                               <option key={option.value} value={option.value}>
@@ -395,19 +395,19 @@ export function ManageUsersPage() {
                         </td>
                         <td className="border-r border-slate-200 px-2.5 py-1 text-left whitespace-nowrap">
                           {row.approved ? (
-                            <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-[11px] font-semibold text-emerald-800">
+                            <span className="inline-flex items-center gap-1 rounded bg-emerald-100 px-2 py-0.5 text-xs font-semibold text-emerald-800">
                               <span className="material-symbols-outlined text-sm">check_circle</span>
                               <span>Approved</span>
                             </span>
                           ) : (
-                            <span className="rounded bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                            <span className="rounded bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-800">
                               Pending
                             </span>
                           )}
                         </td>
                         <td className="px-2.5 py-1 text-left whitespace-nowrap">
                           {isSelf ? (
-                            <span className="text-[11px] text-slate-400">Your account</span>
+                            <span className="text-xs text-slate-400">Your account</span>
                           ) : (
                             <button
                               type="button"
@@ -416,7 +416,7 @@ export function ManageUsersPage() {
                                 event.stopPropagation()
                                 void update(row, !row.approved, row.role)
                               }}
-                              className="rounded-lg border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 transition"
+                              className="rounded-lg border border-slate-300 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 transition"
                             >
                               {busy ? 'Working...' : row.approved ? 'Revoke access' : 'Approve'}
                             </button>

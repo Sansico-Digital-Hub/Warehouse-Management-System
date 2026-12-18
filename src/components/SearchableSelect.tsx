@@ -1,10 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 
 export interface SearchableOption {
   value: string
   label: string
   sublabel?: string
 }
+
+const IDLE_VISIBLE_LIMIT = 50
+const SEARCH_VISIBLE_LIMIT = 100
 
 interface SearchableSelectProps {
   options: SearchableOption[]
@@ -56,14 +59,21 @@ export function SearchableSelect({
     return () => cancelAnimationFrame(frame)
   }, [open])
 
+  const deferredQuery = useDeferredValue(query)
   const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase()
+    const term = deferredQuery.trim().toLowerCase()
     if (!term) return options
     return options.filter((option) =>
       `${option.value} ${option.label} ${option.sublabel ?? ''}`.toLowerCase().includes(term)
     )
-  }, [options, query])
+  }, [options, deferredQuery])
 
+  const visible = useMemo(() => {
+    const limit = deferredQuery.trim() ? SEARCH_VISIBLE_LIMIT : IDLE_VISIBLE_LIMIT
+    return filtered.slice(0, limit)
+  }, [filtered, deferredQuery])
+
+  const hiddenCount = filtered.length - visible.length
   const selected = options.find((option) => option.value === value)
 
   return (
@@ -105,7 +115,7 @@ export function SearchableSelect({
             ) : filtered.length === 0 ? (
               <p className="px-3 py-3 text-center text-xs text-slate-500">No matching parts</p>
             ) : (
-              filtered.map((option) => {
+              visible.map((option) => {
                 const isSelected = option.value === value
                 return (
                   <button
@@ -139,6 +149,12 @@ export function SearchableSelect({
               })
             )}
           </div>
+
+          {hiddenCount > 0 && (
+            <div className="border-t border-slate-100 px-3 py-1.5 text-[11px] text-slate-400">
+              Showing {visible.length} of {filtered.length} — type to search
+            </div>
+          )}
         </div>
       )}
     </div>
