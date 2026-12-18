@@ -220,7 +220,7 @@ export function ManageLocatorsPage() {
 
         <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-md border border-slate-300 bg-white">
           <div className="flex-1 min-h-0 overflow-auto">
-            <table className="w-full min-w-max border-collapse text-left">
+            <table className="w-full min-w-max table-fixed border-collapse text-left">
               <thead className="sticky top-0 z-10 bg-slate-50">
                 <tr className="border-b border-slate-200">
                   <th className="border-r border-slate-200 px-2.5 py-2 text-[11px] font-bold uppercase text-slate-600">

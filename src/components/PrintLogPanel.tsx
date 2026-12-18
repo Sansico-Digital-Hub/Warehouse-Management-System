@@ -364,7 +364,15 @@ export function PrintLogPanel({ onClose, variant = 'overlay' }: PrintLogPanelPro
 
           <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-md border border-slate-300 bg-white">
             <div className="flex-1 min-h-0 overflow-auto">
-              <table className="w-full min-w-max border-collapse text-left">
+              <table className="w-full min-w-[820px] table-fixed border-collapse text-left">
+                <colgroup>
+                  <col style={{ width: '56px' }} />
+                  <col style={{ width: '150px' }} />
+                  <col style={{ width: '90px' }} />
+                  <col style={{ width: '84px' }} />
+                  <col style={{ width: '240px' }} />
+                  <col style={{ width: '200px' }} />
+                </colgroup>
                 <thead className="sticky top-0 z-10 bg-slate-50">
                   <tr className="border-b border-slate-200">
                     <th className="border-r border-slate-200 px-2.5 py-2">
@@ -376,7 +384,9 @@ export function PrintLogPanel({ onClose, variant = 'overlay' }: PrintLogPanelPro
                         <th
                           key={column}
                           scope="col"
-                          className="border-r border-slate-200 px-2.5 py-2 last:border-r-0"
+                          className={`border-r border-slate-200 px-2.5 py-2 last:border-r-0 ${
+                            column === 'qty' ? 'text-center' : ''
+                          }`}
                         >
                           <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
                             <span className="text-[11px] font-bold uppercase text-slate-600">
@@ -450,16 +460,19 @@ export function PrintLogPanel({ onClose, variant = 'overlay' }: PrintLogPanelPro
                         key={`${row.id}-${index}`}
                         className="h-8 bg-white hover:bg-slate-50"
                       >
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap text-slate-500">
+                        <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap text-slate-500">
                           {index + 1}
                         </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap">
+                        <td
+                          title={row.part}
+                          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap"
+                        >
                           {row.part}
                         </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
+                        <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center font-mono text-[11px] tabular-nums whitespace-nowrap">
                           {row.qty}
                         </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 whitespace-nowrap">
+                        <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 whitespace-nowrap">
                           <span
                             className={`rounded px-2 py-0.5 text-[11px] font-semibold ${
                               row.mode === 'RE'
@@ -470,10 +483,13 @@ export function PrintLogPanel({ onClose, variant = 'overlay' }: PrintLogPanelPro
                             {row.mode}
                           </span>
                         </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                        <td
+                          title={row.unique}
+                          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
+                        >
                           {row.unique || '—'}
                         </td>
-                        <td className="px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                        <td className="overflow-hidden text-ellipsis px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
                           {row.time || '—'}
                         </td>
                       </tr>

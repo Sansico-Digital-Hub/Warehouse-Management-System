@@ -533,7 +533,7 @@ export function BuatLabelPage() {
             </p>
           ) : (
             <div className="min-h-0 flex-1 overflow-auto">
-              <table className="w-full min-w-[420px] text-left text-xs">
+              <table className="w-full min-w-[420px] table-fixed text-left text-xs">
                 <thead className="sticky top-0 z-10 border-b border-slate-300 bg-slate-50 text-[11px] uppercase text-slate-500 shadow-[inset_0_-1px_0_#cbd5e1]">
                   <tr>
                     <th className="px-3 py-2">No.</th>

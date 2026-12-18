@@ -489,7 +489,15 @@ export function InventoryPage() {
             onScroll={virtual.onScroll}
             className="flex-1 min-h-0 overflow-auto"
           >
-            <table className="w-full min-w-max border-collapse text-left">
+            <table className="w-full min-w-[960px] table-fixed border-collapse text-left">
+              <colgroup>
+                <col style={{ width: '36px' }} />
+                <col style={{ width: '140px' }} />
+                <col style={{ width: '130px' }} />
+                <col />
+                <col style={{ width: '90px' }} />
+                <col style={{ width: '184px' }} />
+              </colgroup>
               <thead className="sticky top-0 z-10 bg-slate-50">
                 <tr className="border-b border-slate-200">
                   <th className="w-9 border-r border-slate-200 px-2 py-2 text-center">
@@ -507,7 +515,9 @@ export function InventoryPage() {
                       <th
                         key={column}
                         scope="col"
-                        className="border-r border-slate-200 px-2.5 py-2 last:border-r-0"
+                        className={`border-r border-slate-200 px-2.5 py-2 last:border-r-0 ${
+                          column === 'qty' ? 'text-center' : ''
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
                           <span className="text-[11px] font-bold uppercase text-slate-600">
@@ -600,19 +610,28 @@ export function InventoryPage() {
                             className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A8A]"
                           />
                         </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                        <td
+                          title={row.locator}
+                          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
+                        >
                           {row.locator}
                         </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap">
+                        <td
+                          title={row.part}
+                          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap"
+                        >
                           {row.part}
                         </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap">
+                        <td
+                          title={row.description || ''}
+                          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap"
+                        >
                           {row.description || '—'}
                         </td>
-                        <td className="border-r border-slate-200 px-2.5 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
+                        <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center font-mono text-[11px] tabular-nums whitespace-nowrap">
                           {formatNumber(row.qty)}
                         </td>
-                        <td className="px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                        <td className="overflow-hidden text-ellipsis px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
                           {row.time || '—'}
                         </td>
                       </tr>
@@ -754,7 +773,12 @@ export function InventoryPage() {
             </div>
 
             <div className="mt-4 max-h-72 overflow-y-auto rounded border border-slate-200">
-              <table className="w-full border-collapse text-left">
+              <table className="w-full min-w-[480px] table-fixed border-collapse text-left">
+                <colgroup>
+                  <col style={{ width: '140px' }} />
+                  <col />
+                  <col style={{ width: '90px' }} />
+                </colgroup>
                 <thead className="border-b border-slate-200 bg-slate-50">
                   <tr>
                     <th className="px-3 py-1.5 text-[11px] font-bold text-slate-600">Locator</th>
@@ -767,9 +791,19 @@ export function InventoryPage() {
                 <tbody className="divide-y divide-slate-100">
                   {selectedRows.map((row) => (
                     <tr key={row.id} className="h-8">
-                      <td className="px-3 py-1 font-mono text-[11px]">{row.locator}</td>
-                      <td className="px-3 py-1 font-mono text-[11px] font-bold">{row.part}</td>
-                      <td className="px-3 py-1 text-right font-mono text-[11px] tabular-nums">
+                      <td
+                        title={row.locator}
+                        className="overflow-hidden text-ellipsis px-3 py-1 font-mono text-[11px]"
+                      >
+                        {row.locator}
+                      </td>
+                      <td
+                        title={row.part}
+                        className="overflow-hidden text-ellipsis px-3 py-1 font-mono text-[11px] font-bold"
+                      >
+                        {row.part}
+                      </td>
+                      <td className="px-3 py-1 text-center font-mono text-[11px] tabular-nums">
                         {formatNumber(row.qty)}
                       </td>
                     </tr>

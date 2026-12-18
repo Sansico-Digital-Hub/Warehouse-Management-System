@@ -120,6 +120,10 @@ const inventoryPivotQuery = z.object({
   exact: z.enum(['true', 'false']).optional(),
 })
 
+const inventoryPivotLocatorQuery = z.object({
+  locator: z.string().trim().min(1),
+})
+
 const inventoryPivotSuggestionsQuery = z.object({
   q: z.string().trim().min(1),
 })
@@ -841,6 +845,55 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows
   })
 
+  app.get('/api/inventory/pivot-locator', { preHandler: requireOperational }, async (request) => {
+    const query = inventoryPivotLocatorQuery.parse(request.query)
+    const user = authUser(request)
+    const needle = query.locator.toLowerCase()
+
+    const { rows } = await withUser(user.id, (client) =>
+      client.query(
+        `with matched_items as (
+           select
+             i.item_name,
+             i.qty,
+             i.unique_id,
+             i.created_at
+           from public.items i
+           join public.locators l on l.id = i.locator_id
+           where i.deleted_at is null
+             and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+             and i.qty > 0
+             and lower(trim(l.code)) = $1
+         ),
+         matched_uniques as (
+           select distinct upper(trim(mi.unique_id)) as unique_code
+           from matched_items mi
+           where nullif(trim(coalesce(mi.unique_id, '')), '') is not null
+         ),
+         first_in as (
+           select
+             upper(trim(coalesce(le.payload ->> 'unique_code', ''))) as unique_code,
+             min(le.occurred_at) as occurred_at
+           from public.log_entry le
+           join matched_uniques mu
+             on mu.unique_code = upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+           where le.event_type = 'IN'
+           group by upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+         )
+         select
+           mi.item_name as part,
+           sum(mi.qty)::int as qty,
+           min(coalesce(fi.occurred_at, mi.created_at)) as first_in_at
+         from matched_items mi
+         left join first_in fi on fi.unique_code = upper(trim(mi.unique_id))
+         group by mi.item_name
+         order by min(coalesce(fi.occurred_at, mi.created_at)) asc, mi.item_name asc`,
+        [needle]
+      )
+    )
+    return rows
+  })
+
   app.get('/api/inventory/pivot-suggestions', { preHandler: requireOperational }, async (request) => {
     const query = inventoryPivotSuggestionsQuery.parse(request.query)
     const user = authUser(request)
@@ -850,20 +903,52 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     const { rows } = await withUser(user.id, (client) =>
       client.query(
         `select
-           i.item_name as part,
-           coalesce(nullif(trim(pm.description), ''), 'na') as description,
-           sum(i.qty)::int as total_qty,
-           count(distinct i.locator_id)::int as locator_count
-         from public.items i
-         left join public.parts_master pm on pm.part = i.item_name
-         where i.deleted_at is null
-           and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
-           and i.qty > 0
-           and strpos(lower(i.item_name), $1) > 0
-         group by i.item_name, pm.description
-         order by
-           (lower(i.item_name) like $2 escape '\\') desc,
-           i.item_name asc
+           part,
+           description,
+           total_qty,
+           locator_count,
+           kind
+         from (
+           select
+             i.item_name as part,
+             coalesce(nullif(trim(pm.description), ''), 'na') as description,
+             sum(i.qty)::int as total_qty,
+             count(distinct i.locator_id)::int as locator_count,
+             'part'::text as kind,
+             case when lower(i.item_name) like $2 escape '\\' then 0 else 1 end as prefix_rank
+           from public.items i
+           left join public.parts_master pm on pm.part = i.item_name
+           where i.deleted_at is null
+             and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+             and i.qty > 0
+             and strpos(lower(i.item_name), $1) > 0
+           group by i.item_name, pm.description
+           union all
+           select
+             l.code as part,
+             coalesce(nullif(trim(l.description), ''), 'Locator') as description,
+             coalesce(
+               sum(i.qty) filter (
+                 where i.deleted_at is null
+                   and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+                   and i.qty > 0
+               ),
+               0
+             )::int as total_qty,
+             count(distinct i.item_name) filter (
+               where i.deleted_at is null
+                 and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+                 and i.qty > 0
+             )::int as locator_count,
+             'locator'::text as kind,
+             case when lower(l.code) like $2 escape '\\' then 0 else 1 end as prefix_rank
+           from public.locators l
+           left join public.items i on i.locator_id = l.id
+           where l.deleted_at is null
+             and strpos(lower(l.code), $1) > 0
+           group by l.id, l.code, l.description
+         ) suggestions
+         order by prefix_rank asc, part asc
          limit 50`,
         [needle, prefixPattern]
       )

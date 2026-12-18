@@ -619,13 +619,13 @@ const PIVOT_DATE_FORMAT = new Intl.DateTimeFormat('en-GB', {
   timeZone: 'Asia/Jakarta',
   day: '2-digit',
   month: 'short',
-  year: 'numeric',
+  year: '2-digit',
 })
 
 function formatPivotDate(value: string | Date): string {
   const date = value instanceof Date ? value : new Date(value)
   if (Number.isNaN(date.getTime())) return ''
-  return PIVOT_DATE_FORMAT.format(date)
+  return PIVOT_DATE_FORMAT.format(date).replace('Sept', 'Sep')
 }
 
 export interface InventoryPivotRow {
@@ -659,11 +659,42 @@ export async function getInventoryPivot(
   }))
 }
 
+export interface InventoryPivotLocatorRow {
+  part: string
+  qty: number
+  first_in_at: string
+  first_in_display: string
+}
+
+interface InventoryPivotLocatorRaw {
+  part: string | null
+  qty: number | string | null
+  first_in_at: string
+}
+
+export async function getInventoryPivotByLocator(
+  locator: string
+): Promise<InventoryPivotLocatorRow[]> {
+  const trimmed = locator.trim()
+  if (!trimmed) return []
+  const rows = await http.get<InventoryPivotLocatorRaw[]>(
+    '/api/inventory/pivot-locator',
+    { locator: trimmed }
+  )
+  return rows.map((row) => ({
+    part: row.part ?? '-',
+    qty: Number(row.qty ?? 0),
+    first_in_at: row.first_in_at,
+    first_in_display: formatPivotDate(row.first_in_at),
+  }))
+}
+
 export interface InventoryPivotSuggestion {
   part: string
   description: string
   total_qty: number
   locator_count: number
+  kind: 'part' | 'locator'
 }
 
 interface InventoryPivotSuggestionRaw {
@@ -671,6 +702,7 @@ interface InventoryPivotSuggestionRaw {
   description: string | null
   total_qty: number | string | null
   locator_count: number | string | null
+  kind?: string | null
 }
 
 export async function getInventoryPivotSuggestions(
@@ -687,6 +719,7 @@ export async function getInventoryPivotSuggestions(
     description: row.description ?? 'na',
     total_qty: Number(row.total_qty ?? 0),
     locator_count: Number(row.locator_count ?? 0),
+    kind: row.kind === 'locator' ? 'locator' : 'part',
   }))
 }
 

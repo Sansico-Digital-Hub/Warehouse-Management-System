@@ -498,7 +498,19 @@ export function LogOutputPage() {
             onScroll={virtual.onScroll}
             className="flex-1 min-h-0 overflow-auto"
           >
-            <table className="w-full min-w-max border-collapse text-left">
+            <table className="w-full min-w-[1390px] table-fixed border-collapse text-left">
+              <colgroup>
+                <col style={{ width: '150px' }} />
+                <col style={{ width: '90px' }} />
+                <col style={{ width: '220px' }} />
+                <col style={{ width: '150px' }} />
+                <col style={{ width: '184px' }} />
+                <col style={{ width: '180px' }} />
+                <col style={{ width: '64px' }} />
+                <col style={{ width: '112px' }} />
+                <col style={{ width: '120px' }} />
+                <col style={{ width: '120px' }} />
+              </colgroup>
               <thead className="sticky top-0 z-10 bg-slate-50">
                 <tr className="border-b border-slate-200">
                   {TABLE_COLUMNS.map((column) => {
@@ -507,7 +519,11 @@ export function LogOutputPage() {
                       <th
                         key={column}
                         scope="col"
-                        className="border-r border-slate-200 px-2.5 py-2 last:border-r-0"
+                        className={`border-r border-slate-200 px-2.5 py-2 last:border-r-0 ${
+                          column === 'Qty' || column === 'MD' || column === 'Status'
+                            ? 'text-center'
+                            : ''
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
                           <span className="text-[11px] font-bold uppercase text-slate-600">
@@ -595,28 +611,40 @@ export function LogOutputPage() {
                               : 'bg-white hover:bg-slate-50'
                             }`}
                         >
-                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap">
+                          <td
+                            title={row.Part}
+                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap"
+                          >
                             {row.Part}
                           </td>
-                          <td className="border-r border-slate-200 px-2.5 py-1 text-right font-mono text-[11px] tabular-nums whitespace-nowrap">
+                          <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center font-mono text-[11px] tabular-nums whitespace-nowrap">
                             {row.Qty}
                           </td>
-                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                          <td
+                            title={row.Unique}
+                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
+                          >
                             {row.Unique || '—'}
                           </td>
-                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                          <td
+                            title={row.Locator}
+                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
+                          >
                             {row.Locator}
                           </td>
-                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
+                          <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
                             {row.Time}
                           </td>
-                          <td className="border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap">
+                          <td
+                            title={row.Notes}
+                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap"
+                          >
                             {row.Notes || '—'}
                           </td>
-                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                          <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center font-mono text-[11px] whitespace-nowrap">
                             {row.MD || '—'}
                           </td>
-                          <td className="border-r border-slate-200 px-2.5 py-1 whitespace-nowrap">
+                          <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center whitespace-nowrap">
                             <span
                               className={`rounded px-2 py-0.5 text-[11px] font-semibold ${isExpired
                                 ? 'bg-red-600 text-white'
@@ -628,10 +656,16 @@ export function LogOutputPage() {
                               {statusLabel(row)}
                             </span>
                           </td>
-                          <td className="border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap">
+                          <td
+                            title={row.NIK}
+                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
+                          >
                             {row.NIK || '—'}
                           </td>
-                          <td className="px-2.5 py-1 text-xs whitespace-nowrap">
+                          <td
+                            title={row['User Name']}
+                            className="overflow-hidden text-ellipsis px-2.5 py-1 text-xs whitespace-nowrap"
+                          >
                             {row['User Name'] || '—'}
                           </td>
                         </tr>

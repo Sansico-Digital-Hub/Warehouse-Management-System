@@ -897,7 +897,7 @@ export function AdminPage() {
                 onScroll={itemsVirtual.onScroll}
                 className="overflow-auto max-h-[640px]"
               >
-                <table className="w-full text-left border-collapse">
+                <table className="w-full table-fixed text-left border-collapse">
                   <thead className="sticky top-0 z-10 bg-white">
                     <tr className="bg-slate-50/80 border-b border-slate-200/80">
                       <th className="py-3 pl-5 pr-3 text-xs font-bold text-slate-500 uppercase tracking-wider">

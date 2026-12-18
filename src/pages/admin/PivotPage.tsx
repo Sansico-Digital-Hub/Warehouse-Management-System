@@ -8,8 +8,8 @@ import {
 } from 'react'
 import {
   getInventoryPivot,
+  getInventoryPivotByLocator,
   getInventoryPivotSuggestions,
-  type InventoryPivotRow,
   type InventoryPivotSuggestion,
 } from '../../lib/api'
 import { useVirtualRows } from '../../hooks/useVirtualRows'
@@ -18,12 +18,31 @@ function formatNumber(value: number): string {
   return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 }
 
-export function PivotPage() {
+interface PivotDisplayRow {
+  label: string
+  qty: number
+  first_in_at: string
+  first_in_display: string
+}
+
+export interface PivotPageProps {
+  hideHeader?: boolean
+  suggestionsMode?: 'panel' | 'dropdown'
+}
+
+export function PivotPage({
+  hideHeader = false,
+  suggestionsMode = 'panel',
+}: PivotPageProps = {}) {
+  const isDropdown = suggestionsMode === 'dropdown'
+  const isUserLayout = hideHeader
   const [partInput, setPartInput] = useState('')
   const [activeQuery, setActiveQuery] = useState('')
   const [hasSearched, setHasSearched] = useState(false)
-  const [rows, setRows] = useState<InventoryPivotRow[]>([])
+  const [resultMode, setResultMode] = useState<'part' | 'locator'>('part')
+  const [rows, setRows] = useState<PivotDisplayRow[]>([])
   const [suggestions, setSuggestions] = useState<InventoryPivotSuggestion[]>([])
+  const [isSuggestionsOpen, setIsSuggestionsOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(false)
   const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -35,23 +54,24 @@ export function PivotPage() {
 
   const fetchSuggestions = useCallback(async (rawQuery: string) => {
     const trimmed = rawQuery.trim()
-    if (!trimmed) {
-      suggestionSeqRef.current += 1
-      setSuggestions([])
-      setIsLoadingSuggestions(false)
-      return
-    }
+      if (!trimmed) {
+        suggestionSeqRef.current += 1
+        setSuggestions([])
+        setIsSuggestionsOpen(false)
+        setIsLoadingSuggestions(false)
+        return
+      }
 
-    const reqId = ++suggestionSeqRef.current
-    setIsLoadingSuggestions(true)
-    try {
-      const items = await getInventoryPivotSuggestions(trimmed)
-      if (reqId !== suggestionSeqRef.current) return
-      setSuggestions(items)
-    } catch {
-      if (reqId !== suggestionSeqRef.current) return
-      setSuggestions([])
-    } finally {
+      const reqId = ++suggestionSeqRef.current
+      setIsLoadingSuggestions(true)
+      try {
+        const items = await getInventoryPivotSuggestions(trimmed)
+        if (reqId !== suggestionSeqRef.current) return
+        setSuggestions(items)
+      } catch {
+        if (reqId !== suggestionSeqRef.current) return
+        setSuggestions([])
+      } finally {
       if (reqId === suggestionSeqRef.current) {
         setIsLoadingSuggestions(false)
       }
@@ -69,8 +89,10 @@ export function PivotPage() {
         suggestionSeqRef.current += 1
         setHasSearched(false)
         setActiveQuery('')
+        setResultMode('part')
         setRows([])
         setSuggestions([])
+        setIsSuggestionsOpen(false)
         setError(null)
         setIsLoading(false)
         setIsLoadingSuggestions(false)
@@ -88,9 +110,38 @@ export function PivotPage() {
       }
 
       try {
-        const data = await getInventoryPivot(trimmed, { exact: options?.exact })
+        const [partResult, locatorResult] = await Promise.allSettled([
+          getInventoryPivot(trimmed, { exact: options?.exact }),
+          getInventoryPivotByLocator(trimmed),
+        ])
         if (requestId !== requestSeqRef.current) return
-        setRows(data)
+
+        const locatorItems =
+          locatorResult.status === 'fulfilled' ? locatorResult.value : []
+
+        if (locatorItems.length > 0) {
+          setResultMode('locator')
+          setRows(
+            locatorItems.map((row) => ({
+              label: row.part,
+              qty: row.qty,
+              first_in_at: row.first_in_at,
+              first_in_display: row.first_in_display,
+            }))
+          )
+        } else if (partResult.status === 'fulfilled') {
+          setResultMode('part')
+          setRows(
+            partResult.value.map((row) => ({
+              label: row.locator,
+              qty: row.qty,
+              first_in_at: row.first_in_at,
+              first_in_display: row.first_in_display,
+            }))
+          )
+        } else {
+          throw partResult.reason
+        }
       } catch (err) {
         if (requestId !== requestSeqRef.current) return
         setError(err instanceof Error ? err.message : 'Failed to load pivot recommendation')
@@ -114,6 +165,7 @@ export function PivotPage() {
 
   const handleInputChange = (value: string) => {
     setPartInput(value)
+    setIsSuggestionsOpen(Boolean(value.trim()))
     if (debounceRef.current !== null) {
       window.clearTimeout(debounceRef.current)
       debounceRef.current = null
@@ -121,6 +173,21 @@ export function PivotPage() {
 
     if (!value.trim()) {
       void runSearch('')
+      return
+    }
+
+    if (isDropdown) {
+      requestSeqRef.current += 1
+      setHasSearched(false)
+      setActiveQuery('')
+      setResultMode('part')
+      setRows([])
+      setError(null)
+      setIsLoading(false)
+      debounceRef.current = window.setTimeout(() => {
+        debounceRef.current = null
+        void fetchSuggestions(value)
+      }, 250)
       return
     }
 
@@ -136,7 +203,11 @@ export function PivotPage() {
       window.clearTimeout(debounceRef.current)
       debounceRef.current = null
     }
-    void runSearch(partInput, { exact: false, refreshSuggestions: true })
+    setIsSuggestionsOpen(false)
+    void runSearch(partInput, {
+      exact: false,
+      refreshSuggestions: !isDropdown,
+    })
   }
 
   const handleSelectSuggestion = (part: string) => {
@@ -145,6 +216,7 @@ export function PivotPage() {
       debounceRef.current = null
     }
     setPartInput(part)
+    setIsSuggestionsOpen(false)
     void runSearch(part, { exact: true, refreshSuggestions: false })
   }
 
@@ -158,8 +230,10 @@ export function PivotPage() {
     setPartInput('')
     setActiveQuery('')
     setHasSearched(false)
+    setResultMode('part')
     setRows([])
     setSuggestions([])
+    setIsSuggestionsOpen(false)
     setError(null)
     setIsLoading(false)
     setIsLoadingSuggestions(false)
@@ -178,57 +252,89 @@ export function PivotPage() {
   })
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-slate-50 text-slate-900">
-      <header className="shrink-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3 shadow-xs">
-        <div className="flex items-center gap-3">
-          <h2 className="text-xl font-semibold text-slate-900">
-            Pivot Item Recomendation
-          </h2>
-          <span className="rounded bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A]">
-            ADMIN
-          </span>
-        </div>
+    <div className="flex h-full w-full min-h-0 flex-col bg-slate-50 text-slate-900">
+      {!hideHeader && (
+        <header className="shrink-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3 shadow-xs">
+          <div className="flex items-center gap-3">
+            <h2 className="text-xl font-semibold text-slate-900">
+              Pivot Item Recomendation
+            </h2>
+            <span className="rounded bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A]">
+              ADMIN
+            </span>
+          </div>
 
-        <button
-          type="button"
-          onClick={handleReset}
-          disabled={!hasSearched && !partInput}
-          className="flex h-10 shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none"
-        >
-          <span className="material-symbols-outlined text-base">restart_alt</span>
-          <span>Reset</span>
-        </button>
-      </header>
+          <button
+            type="button"
+            onClick={handleReset}
+            disabled={!hasSearched && !partInput}
+            className="flex h-10 shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:pointer-events-none"
+          >
+            <span className="material-symbols-outlined text-base">restart_alt</span>
+            <span>Reset</span>
+          </button>
+        </header>
+      )}
 
-      <main className="flex flex-1 min-h-0 flex-col overflow-hidden p-5">
+      <main
+        className={`flex flex-1 min-h-0 flex-col overflow-hidden ${
+          isUserLayout ? 'px-4 py-4 sm:px-6' : 'p-5'
+        }`}
+      >
         <div
-          className={`flex flex-col items-center transition-[padding] duration-300 ease-out ${
-            hasSearched ? 'pt-0 pb-4' : 'pt-[21vh]'
+          className={`flex w-full flex-col items-center transition-[padding] duration-300 ease-out ${
+            hasSearched
+              ? 'pt-0 pb-4'
+              : isUserLayout
+                ? isDropdown
+                  ? 'flex-1 justify-center -translate-y-3'
+                  : 'pt-[14vh] sm:pt-[18vh]'
+                : 'pt-[21vh]'
           }`}
         >
           <div
             className={`flex flex-col items-center text-center transition-all duration-300 ease-out overflow-hidden ${
               hasSearched
                 ? 'max-h-0 opacity-0 -translate-y-2 mb-0 pointer-events-none'
-                : 'max-h-32 opacity-100 translate-y-0 mb-5'
+                : isUserLayout
+                  ? 'max-h-40 opacity-100 translate-y-0 mb-6'
+                  : 'max-h-32 opacity-100 translate-y-0 mb-5'
             }`}
           >
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900">
-              Lokator Recomendation
+            <h1
+              className={`font-bold tracking-tight text-slate-900 ${
+                isUserLayout ? 'text-3xl sm:text-4xl' : 'text-2xl sm:text-3xl'
+              }`}
+            >
+              Recomendation
             </h1>
-            <p className="mt-1 text-sm font-medium text-slate-500">
-              input part number
+            <p className="mt-1.5 text-sm font-medium text-slate-500">
+              input part number or locator
             </p>
           </div>
 
           <form
             onSubmit={handleSubmit}
             className={`w-full transition-[max-width] duration-300 ease-out ${
-              hasSearched ? 'max-w-full' : 'max-w-xl'
+              isUserLayout
+                ? 'max-w-2xl'
+                : hasSearched
+                  ? 'max-w-full'
+                  : 'max-w-xl'
             }`}
           >
-            <div className="relative flex items-center">
-              <span className="material-symbols-outlined pointer-events-none absolute left-3.5 text-xl text-slate-400">
+            <div
+              className={`relative flex items-center ${
+                isUserLayout
+                  ? 'rounded-2xl border border-slate-200 bg-white shadow-[0_10px_30px_rgba(15,23,42,0.08)] transition-all focus-within:border-[#1E3A8A]/60 focus-within:shadow-[0_10px_30px_rgba(30,58,138,0.14)]'
+                  : ''
+              }`}
+            >
+              <span
+                className={`material-symbols-outlined pointer-events-none absolute text-slate-400 ${
+                  isUserLayout ? 'left-5 text-2xl' : 'left-3.5 text-xl'
+                }`}
+              >
                 search
               </span>
               <input
@@ -238,18 +344,112 @@ export function PivotPage() {
                 aria-label="Part Number"
                 value={partInput}
                 onChange={(event) => handleInputChange(event.target.value)}
-                className={`w-full rounded-xl border border-slate-300 bg-white pl-11 pr-4 font-mono text-sm text-slate-900 shadow-xs focus:border-[#1E3A8A] focus:outline-none focus:ring-2 focus:ring-blue-100 transition-all duration-300 ${
-                  hasSearched ? 'h-11' : 'h-14 py-3.5 text-base shadow-sm'
-                }`}
+                className={
+                  isUserLayout
+                    ? 'h-14 w-full rounded-2xl border-0 bg-transparent pl-14 pr-16 font-mono text-sm text-slate-900 outline-none sm:h-16 sm:text-base'
+                    : `w-full rounded-xl border border-slate-300 bg-white pl-11 pr-4 font-mono text-sm text-slate-900 shadow-xs focus:border-[#1E3A8A] focus:outline-none focus:ring-2 focus:ring-blue-100 transition-all duration-300 ${
+                        hasSearched ? 'h-11' : 'h-14 py-3.5 text-base shadow-sm'
+                      }`
+                }
               />
+              {isUserLayout && (
+                <button
+                  type="submit"
+                  aria-label="Search part number"
+                  className="absolute right-2.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#1E3A8A] text-white shadow-sm transition hover:bg-blue-800 active:scale-95 sm:right-3 sm:h-11 sm:w-11"
+                >
+                  <span className="material-symbols-outlined text-xl">
+                    arrow_upward
+                  </span>
+                </button>
+              )}
+              {isDropdown && isSuggestionsOpen && partInput.trim() && (
+                <div
+                  role="listbox"
+                  aria-label="Item Recommendations"
+                  onMouseDown={(event) => event.preventDefault()}
+                  className={`absolute left-0 right-0 top-full z-40 mt-2 max-h-72 overflow-y-auto border border-slate-300 bg-white text-left shadow-2xl divide-y divide-slate-100 ${
+                    isUserLayout ? 'rounded-2xl' : 'rounded-xl'
+                  }`}
+                >
+                  {isLoadingSuggestions && suggestions.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-500">
+                      Loading recommendations...
+                    </div>
+                  ) : suggestions.length === 0 ? (
+                    <div className="px-4 py-6 text-center text-xs text-slate-400">
+                      No matching active parts
+                    </div>
+                  ) : (
+                    suggestions.map((item) => {
+                      const isSelected =
+                        activeQuery.trim().toLowerCase() === item.part.trim().toLowerCase()
+                      return (
+                        <button
+                          key={item.part}
+                          type="button"
+                          role="option"
+                          aria-selected={isSelected}
+                          onClick={() => handleSelectSuggestion(item.part)}
+                          className={`w-full px-4 py-2.5 text-left transition-colors flex items-center justify-between gap-3 ${
+                            isSelected
+                              ? 'bg-blue-50/90 text-[#1E3A8A]'
+                              : 'bg-white hover:bg-slate-50 text-slate-800'
+                          }`}
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              {item.kind === 'locator' && (
+                                <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-emerald-800 shrink-0">
+                                  LOC
+                                </span>
+                              )}
+                              <span className="font-mono text-xs font-bold truncate">
+                                {item.part}
+                              </span>
+                              {isSelected && (
+                                <span className="rounded bg-[#1E3A8A] px-1.5 py-0.5 text-[10px] font-semibold text-white shrink-0">
+                                  Selected
+                                </span>
+                              )}
+                            </div>
+                            {item.description && item.description !== 'na' && (
+                              <p className="mt-0.5 truncate text-[11px] text-slate-500">
+                                {item.description}
+                              </p>
+                            )}
+                          </div>
+                          <div className="shrink-0 text-right font-mono text-[11px] text-slate-500 tabular-nums">
+                            <span>
+                              {item.locator_count} {item.kind === 'locator' ? 'part' : 'loc'}
+                            </span>
+                            <span className="mx-1 text-slate-300">•</span>
+                            <span className="font-semibold text-slate-700">
+                              {formatNumber(item.total_qty)} pcs
+                            </span>
+                          </div>
+                        </button>
+                      )
+                    })
+                  )}
+                </div>
+              )}
             </div>
           </form>
         </div>
 
         {hasSearched && (
-          <div className="animate-page-enter grid flex-1 min-h-0 grid-cols-1 gap-4 overflow-hidden lg:grid-cols-12">
+          <div
+            className={`animate-page-enter mx-auto grid w-full flex-1 min-h-0 grid-cols-1 gap-4 overflow-hidden lg:grid-cols-12 ${
+              isUserLayout
+                ? isDropdown
+                  ? 'max-w-4xl'
+                  : 'max-w-[1440px]'
+                : ''
+            }`}
+          >
             {/* Left: Compact FIFO Locator Table (not full page, all columns left-aligned) */}
-            <section className="flex flex-col min-h-0 gap-3 overflow-hidden lg:col-span-7">
+            <section className={`flex flex-col min-h-0 gap-3 overflow-hidden ${isDropdown ? 'lg:col-span-12' : isUserLayout ? 'lg:col-span-9' : 'lg:col-span-7'}`}>
               {error && (
                 <div className="shrink-0 flex items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700">
                   <div className="flex items-center gap-2">
@@ -278,7 +478,8 @@ export function PivotPage() {
                   </div>
                   <div className="flex items-center gap-4 text-xs">
                     <span className="text-slate-600 tabular-nums">
-                      Locators: <strong className="font-mono text-slate-900">{formatNumber(rows.length)}</strong>
+                      {resultMode === 'locator' ? 'Parts:' : 'Locators:'}{' '}
+                      <strong className="font-mono text-slate-900">{formatNumber(rows.length)}</strong>
                     </span>
                     <span className="font-mono font-semibold text-[#1E3A8A] tabular-nums">
                       Total Qty: {formatNumber(totalQty)} pcs
@@ -293,17 +494,22 @@ export function PivotPage() {
                   onScroll={virtual.onScroll}
                   className="flex-1 min-h-0 overflow-auto"
                 >
-                  <table className="w-full border-collapse text-left">
+                  <table className="w-full table-fixed border-collapse text-left">
+                    <colgroup>
+                      <col />
+                      <col className="w-28 sm:w-32" />
+                      <col className="w-32 sm:w-40" />
+                    </colgroup>
                     <thead className="sticky top-0 z-10 bg-slate-50">
                       <tr className="border-b border-slate-200">
                         <th className="border-r border-slate-200 px-4 py-2.5 text-left text-[11px] font-bold uppercase text-slate-600">
-                          LOCATOR
+                          {resultMode === 'locator' ? 'PART NUMBER' : 'LOCATOR'}
                         </th>
                         <th className="border-r border-slate-200 px-4 py-2.5 text-left text-[11px] font-bold uppercase text-slate-600">
                           QUANTITY
                         </th>
                         <th className="px-4 py-2.5 text-left text-[11px] font-bold uppercase text-slate-600">
-                          WAKTU MASUK
+                          {resultMode === 'locator' ? 'TIME' : 'WAKTU MASUK'}
                         </th>
                       </tr>
                     </thead>
@@ -353,27 +559,30 @@ export function PivotPage() {
                             const isOldest = rank === 1
                             return (
                               <tr
-                                key={`${row.locator}-${rank}`}
+                                key={`${row.label}-${rank}`}
                                 className={`h-10 ${
                                   isOldest
                                     ? 'bg-blue-50/70 hover:bg-blue-50'
                                     : 'bg-white hover:bg-slate-50'
                                 }`}
                               >
-                                <td className="border-r border-slate-200 px-4 py-1.5 text-left font-mono text-xs font-bold text-slate-900 whitespace-nowrap">
-                                  <div className="flex items-center gap-2">
-                                    <span>{row.locator}</span>
+                                <td
+                                  title={row.label}
+                                  className="overflow-hidden text-ellipsis border-r border-slate-200 px-4 py-1.5 text-left font-mono text-xs font-bold text-slate-900 whitespace-nowrap"
+                                >
+                                  <div className="flex min-w-0 items-center gap-2">
+                                    <span className="truncate">{row.label}</span>
                                     {isOldest && (
-                                      <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-emerald-800">
+                                      <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-emerald-800">
                                         FIFO #1
                                       </span>
                                     )}
                                   </div>
                                 </td>
-                                <td className="border-r border-slate-200 px-4 py-1.5 text-left font-mono text-xs font-semibold tabular-nums text-slate-900 whitespace-nowrap">
+                                <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-4 py-1.5 text-left font-mono text-xs font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                                   {formatNumber(row.qty)}
                                 </td>
-                                <td className="px-4 py-1.5 text-left font-mono text-xs tabular-nums text-slate-700 whitespace-nowrap">
+                                <td className="overflow-hidden text-ellipsis px-4 py-1.5 text-left font-mono text-xs tabular-nums text-slate-700 whitespace-nowrap">
                                   {row.first_in_display || '—'}
                                 </td>
                               </tr>
@@ -392,7 +601,11 @@ export function PivotPage() {
 
                 <div className="mt-auto shrink-0 flex items-center justify-between border-t border-slate-200 bg-slate-50 px-4 py-2">
                   <span className="text-xs text-slate-600 tabular-nums">
-                    Showing {rows.length} {rows.length === 1 ? 'locator' : 'locators'} (FIFO order)
+                    Showing {rows.length}{' '}
+                    {resultMode === 'locator'
+                      ? rows.length === 1 ? 'part' : 'parts'
+                      : rows.length === 1 ? 'locator' : 'locators'}{' '}
+                    (FIFO order)
                   </span>
                   <span className="font-mono text-[11px] font-semibold text-[#1E3A8A] tabular-nums">
                     Total Qty: {formatNumber(totalQty)} pcs
@@ -402,7 +615,8 @@ export function PivotPage() {
             </section>
 
             {/* Right: Matching Part Recommendations */}
-            <aside className="flex flex-col min-h-0 overflow-hidden rounded-md border border-slate-300 bg-white lg:col-span-5">
+            {!isDropdown && (
+            <aside className={`flex flex-col min-h-0 overflow-hidden rounded-md border border-slate-300 bg-white ${isUserLayout ? 'lg:col-span-3' : 'lg:col-span-5'}`}>
               <div className="shrink-0 flex items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2.5">
                 <span className="text-[11px] font-bold uppercase text-slate-600">
                   Item Recommendations
@@ -438,6 +652,11 @@ export function PivotPage() {
                       >
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2">
+                            {item.kind === 'locator' && (
+                              <span className="rounded bg-emerald-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-emerald-800 shrink-0">
+                                LOC
+                              </span>
+                            )}
                             <span className="font-mono text-xs font-bold truncate">
                               {item.part}
                             </span>
@@ -454,7 +673,9 @@ export function PivotPage() {
                           )}
                         </div>
                         <div className="shrink-0 text-right font-mono text-[11px] text-slate-500 tabular-nums">
-                          <span>{item.locator_count} loc</span>
+                          <span>
+                            {item.locator_count} {item.kind === 'locator' ? 'part' : 'loc'}
+                          </span>
                           <span className="mx-1 text-slate-300">•</span>
                           <span className="font-semibold text-slate-700">
                             {formatNumber(item.total_qty)} pcs
@@ -466,6 +687,7 @@ export function PivotPage() {
                 )}
               </div>
             </aside>
+            )}
           </div>
         )}
       </main>
