@@ -615,6 +615,81 @@ export async function getInventoryFacets(
   return http.get<string[]>('/api/inventory/listing-facets', { column })
 }
 
+const PIVOT_DATE_FORMAT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Jakarta',
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+})
+
+function formatPivotDate(value: string | Date): string {
+  const date = value instanceof Date ? value : new Date(value)
+  if (Number.isNaN(date.getTime())) return ''
+  return PIVOT_DATE_FORMAT.format(date)
+}
+
+export interface InventoryPivotRow {
+  locator: string
+  qty: number
+  first_in_at: string
+  first_in_display: string
+}
+
+interface InventoryPivotRaw {
+  locator: string | null
+  qty: number | string | null
+  first_in_at: string
+}
+
+export async function getInventoryPivot(
+  part: string,
+  options?: { exact?: boolean }
+): Promise<InventoryPivotRow[]> {
+  const trimmed = part.trim()
+  if (!trimmed) return []
+  const rows = await http.get<InventoryPivotRaw[]>('/api/inventory/pivot', {
+    part: trimmed,
+    exact: options?.exact ? 'true' : undefined,
+  })
+  return rows.map((row) => ({
+    locator: row.locator ?? '-',
+    qty: Number(row.qty ?? 0),
+    first_in_at: row.first_in_at,
+    first_in_display: formatPivotDate(row.first_in_at),
+  }))
+}
+
+export interface InventoryPivotSuggestion {
+  part: string
+  description: string
+  total_qty: number
+  locator_count: number
+}
+
+interface InventoryPivotSuggestionRaw {
+  part: string | null
+  description: string | null
+  total_qty: number | string | null
+  locator_count: number | string | null
+}
+
+export async function getInventoryPivotSuggestions(
+  q: string
+): Promise<InventoryPivotSuggestion[]> {
+  const trimmed = q.trim()
+  if (!trimmed) return []
+  const rows = await http.get<InventoryPivotSuggestionRaw[]>(
+    '/api/inventory/pivot-suggestions',
+    { q: trimmed }
+  )
+  return rows.map((row) => ({
+    part: row.part ?? '',
+    description: row.description ?? 'na',
+    total_qty: Number(row.total_qty ?? 0),
+    locator_count: Number(row.locator_count ?? 0),
+  }))
+}
+
 export async function markItemThrow(itemId: string, note?: string): Promise<string> {
   const result = await http.post<string | null>('/api/items/throw', {
     itemId,

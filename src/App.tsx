@@ -10,6 +10,7 @@ import { HomePage } from './pages/user/HomePage'
 import { LocatorPage } from './pages/user/LocatorPage'
 import { QRPage } from './pages/user/QRPage'
 import { AdminPage } from './pages/admin/AdminPage'
+import { PivotPage } from './pages/admin/PivotPage'
 import { DaftarMdPage } from './pages/admin/DaftarMdPage'
 import { ManageUsersPage } from './pages/admin/ManageUsersPage'
 import { ManageLocatorsPage } from './pages/admin/ManageLocatorsPage'
@@ -105,6 +106,14 @@ export default function App() {
                 element={
                   <ProtectedRoute adminOnly>
                     <AdminPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/pivot"
+                element={
+                  <ProtectedRoute adminOnly>
+                    <PivotPage />
                   </ProtectedRoute>
                 }
               />

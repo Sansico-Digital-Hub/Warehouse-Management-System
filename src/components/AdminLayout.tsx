@@ -23,6 +23,15 @@ const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     hoverClass: 'hover:bg-blue-50 hover:text-blue-800',
   },
   {
+    to: '/admin/pivot',
+    label: 'Pivot',
+    icon: 'pivot_table_chart',
+    end: false,
+    iconClass: 'text-sky-600',
+    activeClass: 'bg-sky-100 text-sky-800',
+    hoverClass: 'hover:bg-sky-50 hover:text-sky-800',
+  },
+  {
     to: '/admin/inventory',
     label: 'Inventory',
     icon: 'inventory_2',
@@ -78,6 +87,15 @@ const SUPER_ADMIN_NAV_ITEMS: AdminNavItem[] = [
     iconClass: 'text-blue-700',
     activeClass: 'bg-blue-100 text-blue-800',
     hoverClass: 'hover:bg-blue-50 hover:text-blue-800',
+  },
+  {
+    to: '/admin/pivot',
+    label: 'Pivot',
+    icon: 'pivot_table_chart',
+    end: false,
+    iconClass: 'text-sky-600',
+    activeClass: 'bg-sky-100 text-sky-800',
+    hoverClass: 'hover:bg-sky-50 hover:text-sky-800',
   },
   {
     to: '/admin/inventory',

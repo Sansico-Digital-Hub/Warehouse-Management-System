@@ -336,4 +336,74 @@ describe('API route integration & role matrix', () => {
       expect.stringContaining('coalesce(fi.occurred_at, i.created_at) as created_at')
     )
   })
+
+  it('returns FIFO-ordered pivot recommendations excluding OUT and THROW', async () => {
+    const adminCookie = await cookieFor('admin')
+
+    const emptyRes = await app.inject({
+      method: 'GET',
+      url: '/api/inventory/pivot?part=%20%20',
+      headers: { cookie: adminCookie },
+    })
+    expect(emptyRes.statusCode).toBe(400)
+
+    const samplePivot = [
+      {
+        locator: 'A1-01',
+        qty: 50,
+        first_in_at: '2026-11-10T01:00:00.000Z',
+      },
+      {
+        locator: 'C3-02',
+        qty: 120,
+        first_in_at: '2026-12-05T04:30:00.000Z',
+      },
+    ]
+    mockQuery.mockResolvedValueOnce({ rows: samplePivot, rowCount: 2 })
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/inventory/pivot?part=HCW15-JA10',
+      headers: { cookie: adminCookie },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual(samplePivot)
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining("not in ('OUT', 'THROW')"),
+      ['hcw15-ja10']
+    )
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining('order by min(coalesce(fi.occurred_at, mi.created_at)) asc'),
+      ['hcw15-ja10']
+    )
+
+    mockQuery.mockResolvedValueOnce({ rows: [samplePivot[0]], rowCount: 1 })
+    const exactRes = await app.inject({
+      method: 'GET',
+      url: '/api/inventory/pivot?part=HCW15-JA10&exact=true',
+      headers: { cookie: adminCookie },
+    })
+    expect(exactRes.statusCode).toBe(200)
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining('lower(trim(i.item_name)) = $1'),
+      ['hcw15-ja10']
+    )
+
+    const sampleSuggestions = [
+      { part: 'JKG-01', description: 'Bracket', total_qty: 40, locator_count: 2 },
+    ]
+    mockQuery.mockResolvedValueOnce({ rows: sampleSuggestions, rowCount: 1 })
+    const sugRes = await app.inject({
+      method: 'GET',
+      url: '/api/inventory/pivot-suggestions?q=jkg',
+      headers: { cookie: adminCookie },
+    })
+    expect(sugRes.statusCode).toBe(200)
+    expect(sugRes.json()).toEqual(sampleSuggestions)
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining('lower(i.item_name) like $2'),
+      ['jkg', 'jkg%']
+    )
+  })
 })
