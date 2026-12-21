@@ -750,7 +750,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
            created_at
          from listing
          ${whereClause}
-         order by created_at asc`
+         order by locator asc nulls last, created_at asc`
     const { rows } = await withUser(user.id, (client) =>
       values.length > 0 ? client.query(listingSql, values) : client.query(listingSql)
     )
