@@ -14,7 +14,6 @@ import type { PlannedLabel } from './label'
 
 export type Locator = Database['public']['Tables']['locators']['Row']
 export type Item    = Database['public']['Tables']['items']['Row']
-export type OutboundTransaction = Database['public']['Tables']['outbound_transactions']['Row']
 export type ItemRelocation = Database['public']['Tables']['item_relocations']['Row']
 
 export interface LocatorSummary {
@@ -340,10 +339,6 @@ export async function relocateItem(params: {
   })
 }
 
-export async function getOutboundHistory(): Promise<OutboundTransaction[]> {
-  return http.get<OutboundTransaction[]>('/api/outbound/history')
-}
-
 export async function getRelocationHistory(): Promise<ItemRelocation[]> {
   return http.get<ItemRelocation[]>('/api/relocations/history')
 }
@@ -493,51 +488,6 @@ export async function getLogData(params: {
 export async function getLogFacets(column: keyof ExportRow): Promise<string[]> {
   const param = column.toLowerCase().replace(/\s+/g, '_')
   return http.get<string[]>('/api/items/log-facets', { column: param })
-}
-
-export interface InventoryRow {
-  id: string
-  locator: string
-  part: string
-  description: string | null
-  qty: number
-  md: string | null
-  unique_code: string | null
-  is_manual: boolean
-  status: string
-}
-
-interface InventoryLotRow {
-  id: string
-  locator: string
-  part: string | null
-  description: string | null
-  qty: number
-  md: string | null
-  unique_code: string | null
-  is_manual: boolean
-  status: string
-}
-
-export async function getInventoryRows(params?: {
-  locator?: string
-  part?: string
-}): Promise<InventoryRow[]> {
-  const rows = await http.get<InventoryLotRow[]>('/api/inventory/lots', {
-    locator: params?.locator,
-    part: params?.part,
-  })
-  return rows.map((row) => ({
-    id: row.id,
-    locator: row.locator,
-    part: row.part ?? '',
-    description: row.description,
-    qty: row.qty,
-    md: row.md,
-    unique_code: row.unique_code,
-    is_manual: row.is_manual,
-    status: row.status,
-  }))
 }
 
 export interface InventoryListingRow {
@@ -808,18 +758,6 @@ export async function bulkMarkItemsThrow(ids: string[], reason: string): Promise
   return result?.count ?? ids.length
 }
 
-export async function throwLot(params: {
-  part: string
-  qty: number
-  uniqueCode?: string | null
-}): Promise<void> {
-  await http.post<void>('/api/items/throw-lot', {
-    part: params.part,
-    qty: params.qty,
-    uniqueCode: params.uniqueCode ?? null,
-  })
-}
-
 export interface LogRow {
   id: string
   part: string
@@ -895,10 +833,6 @@ export async function getMonitoringEvents(params: {
   }))
 }
 
-export async function archiveWeek(weekEnding: string): Promise<void> {
-  await http.post<void>('/api/logs/archive', { weekEnding })
-}
-
 export interface PartMaster {
   part: string
   description: string | null
@@ -972,20 +906,6 @@ export async function upsertBarcodeData(rows: BarcodeDataInput[]): Promise<numbe
     })),
   })
   return result?.count ?? rows.length
-}
-
-export async function recordLabelPrint(params: {
-  part: string
-  qty: number
-  printType: 'thermal' | 'a4'
-  mode: 'Normal' | 'RE'
-}): Promise<void> {
-  await http.post<void>('/api/labels/record', {
-    part: params.part,
-    qty: params.qty,
-    printType: params.printType,
-    mode: params.mode,
-  })
 }
 
 export type PrintLabelRecord = Database['public']['Tables']['labels']['Row']

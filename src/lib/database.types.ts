@@ -179,65 +179,6 @@ export interface Database {
           updated_at?: string
         }
       }
-      inventory_lot: {
-        Row: {
-          id: string
-          locator_id: string
-          part: string | null
-          item_name: string
-          qty: number
-          unique_code: string | null
-          is_manual: boolean
-          md_date: string | null
-          status: string
-          keterangan: string | null
-          user_nik: string | null
-          user_name: string | null
-          created_by: string | null
-          occurred_at: string
-          created_at: string
-          updated_at: string
-          deleted_at: string | null
-        }
-        Insert: {
-          id?: string
-          locator_id: string
-          part?: string | null
-          item_name: string
-          qty: number
-          unique_code?: string | null
-          is_manual?: boolean
-          md_date?: string | null
-          status?: string
-          keterangan?: string | null
-          user_nik?: string | null
-          user_name?: string | null
-          created_by?: string | null
-          occurred_at?: string
-          created_at?: string
-          updated_at?: string
-          deleted_at?: string | null
-        }
-        Update: {
-          id?: string
-          locator_id?: string
-          part?: string | null
-          item_name?: string
-          qty?: number
-          unique_code?: string | null
-          is_manual?: boolean
-          md_date?: string | null
-          status?: string
-          keterangan?: string | null
-          user_nik?: string | null
-          user_name?: string | null
-          created_by?: string | null
-          occurred_at?: string
-          created_at?: string
-          updated_at?: string
-          deleted_at?: string | null
-        }
-      }
       labels: {
         Row: {
           id: string
@@ -368,7 +309,6 @@ export interface Database {
           locator: string
           mode: string | null
           label_id: string | null
-          lot_id: string | null
           occurred_at: string
           created_by: string | null
           created_at: string
@@ -382,7 +322,6 @@ export interface Database {
           locator: string
           mode?: string | null
           label_id?: string | null
-          lot_id?: string | null
           occurred_at?: string
           created_by?: string | null
           created_at?: string
@@ -396,66 +335,10 @@ export interface Database {
           locator?: string
           mode?: string | null
           label_id?: string | null
-          lot_id?: string | null
           occurred_at?: string
           created_by?: string | null
           created_at?: string
           archived_at?: string | null
-        }
-      }
-      out_prepare: {
-        Row: {
-          id: string
-          trx_id: string
-          part: string | null
-          qty: number
-          unique_code: string
-          locator: string
-          occurred_at: string
-        }
-        Insert: {
-          id?: string
-          trx_id: string
-          part?: string | null
-          qty: number
-          unique_code: string
-          locator?: string
-          occurred_at?: string
-        }
-        Update: {
-          id?: string
-          trx_id?: string
-          part?: string | null
-          qty?: number
-          unique_code?: string
-          locator?: string
-          occurred_at?: string
-        }
-      }
-      throw_allocation: {
-        Row: {
-          id: string
-          trx_id: string
-          lot_id: string
-          qty: number
-          cumulative_qty: number
-          created_at: string
-        }
-        Insert: {
-          id?: string
-          trx_id: string
-          lot_id: string
-          qty: number
-          cumulative_qty: number
-          created_at?: string
-        }
-        Update: {
-          id?: string
-          trx_id?: string
-          lot_id?: string
-          qty?: number
-          cumulative_qty?: number
-          created_at?: string
         }
       }
       log_entry: {
@@ -463,7 +346,6 @@ export interface Database {
           id: string
           event_type: string
           ref_trx_id: string | null
-          ref_outbound_id: string | null
           ref_relocation_id: string | null
           week_ending: string
           payload: Json
@@ -475,7 +357,6 @@ export interface Database {
           id?: string
           event_type: string
           ref_trx_id?: string | null
-          ref_outbound_id?: string | null
           ref_relocation_id?: string | null
           week_ending: string
           payload?: Json
@@ -487,118 +368,12 @@ export interface Database {
           id?: string
           event_type?: string
           ref_trx_id?: string | null
-          ref_outbound_id?: string | null
           ref_relocation_id?: string | null
           week_ending?: string
           payload?: Json
           occurred_at?: string
           created_by?: string | null
           archived_at?: string | null
-        }
-      }
-      log_archive: {
-        Row: {
-          id: string
-          week_ending: string
-          log_entry_id: string
-          archived_at: string
-        }
-        Insert: {
-          id?: string
-          week_ending: string
-          log_entry_id: string
-          archived_at?: string
-        }
-        Update: {
-          id?: string
-          week_ending?: string
-          log_entry_id?: string
-          archived_at?: string
-        }
-      }
-      output_archive: {
-        Row: {
-          id: string
-          week_ending: string
-          trx_id: string
-          archived_at: string
-        }
-        Insert: {
-          id?: string
-          week_ending: string
-          trx_id: string
-          archived_at?: string
-        }
-        Update: {
-          id?: string
-          week_ending?: string
-          trx_id?: string
-          archived_at?: string
-        }
-      }
-      outbound_transactions: {
-        Row: {
-          id: string
-          item_id: string
-          locator_id: string
-          item_name: string
-          qty: number
-          unique_id: string | null
-          md_date: string | null
-          is_expired: boolean
-          order_number: string | null
-          destination: string | null
-          note: string | null
-          user_nik: string
-          user_name: string
-          trx_id: string | null
-          lot_id: string | null
-          part: string | null
-          unique_code: string | null
-          created_by: string | null
-          created_at: string
-        }
-        Insert: {
-          id?: string
-          item_id: string
-          locator_id: string
-          item_name: string
-          qty: number
-          unique_id?: string | null
-          md_date?: string | null
-          is_expired?: boolean
-          order_number?: string | null
-          destination?: string | null
-          note?: string | null
-          user_nik: string
-          user_name: string
-          trx_id?: string | null
-          lot_id?: string | null
-          part?: string | null
-          unique_code?: string | null
-          created_by?: string | null
-          created_at?: string
-        }
-        Update: {
-          id?: string
-          item_id?: string
-          locator_id?: string
-          item_name?: string
-          qty?: number
-          unique_id?: string | null
-          md_date?: string | null
-          is_expired?: boolean
-          order_number?: string | null
-          destination?: string | null
-          note?: string | null
-          user_nik?: string
-          user_name?: string
-          trx_id?: string | null
-          lot_id?: string | null
-          part?: string | null
-          unique_code?: string | null
-          created_by?: string | null
-          created_at?: string
         }
       }
       item_relocations: {
@@ -614,7 +389,6 @@ export interface Database {
           user_name: string
           note: string | null
           trx_id: string | null
-          lot_id: string | null
           part: string | null
           unique_code: string | null
           created_by: string | null
@@ -632,7 +406,6 @@ export interface Database {
           user_name: string
           note?: string | null
           trx_id?: string | null
-          lot_id?: string | null
           part?: string | null
           unique_code?: string | null
           created_by?: string | null
@@ -650,7 +423,6 @@ export interface Database {
           user_name?: string
           note?: string | null
           trx_id?: string | null
-          lot_id?: string | null
           part?: string | null
           unique_code?: string | null
           created_by?: string | null
@@ -702,16 +474,6 @@ export interface Database {
           used_capacity: number
           available_capacity: number
         }>
-      }
-      dispatch_item: {
-        Args: {
-          p_item_id: string
-          p_qty: number
-          p_order_number: string | null
-          p_destination: string | null
-          p_note: string | null
-        }
-        Returns: undefined
       }
       relocate_item: {
         Args: {
@@ -798,10 +560,6 @@ export interface Database {
         }
         Returns: string
       }
-      throw_lot: {
-        Args: { p_part: string; p_total_qty: number; p_unique_code: string | null }
-        Returns: undefined
-      }
       mark_item_throw: {
         Args: { p_item_id: string; p_note?: string | null }
         Returns: string
@@ -821,24 +579,6 @@ export interface Database {
           created_at: string
         }>
       }
-      archive_week: {
-        Args: { p_week_ending: string }
-        Returns: undefined
-      }
-      get_inventory_lots: {
-        Args: { p_locator: string | null; p_part: string | null }
-        Returns: Array<{
-          id: string
-          locator: string
-          part: string | null
-          description: string | null
-          qty: number
-          md: string | null
-          unique_code: string | null
-          is_manual: boolean
-          status: string
-        }>
-      }
       get_log_rows: {
         Args: { p_from: string | null; p_to: string | null }
         Returns: Array<{
@@ -851,15 +591,6 @@ export interface Database {
           status: string
           week: string
         }>
-      }
-      record_label: {
-        Args: {
-          p_part: string
-          p_qty: number
-          p_print_type: string
-          p_mode: string
-        }
-        Returns: undefined
       }
       create_print_labels: {
         Args: { p_station_code: string; p_items: unknown[] }

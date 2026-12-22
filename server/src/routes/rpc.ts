@@ -46,26 +46,10 @@ const RPC_MAP: Record<string, RpcSpec> = {
     mode: 'void',
     roles: OPERATIONAL_ROLES,
   },
-  get_inventory_lots: {
-    args: ['p_locator', 'p_part'],
-    mode: 'rows',
-    roles: OPERATIONAL_ROLES,
-  },
   get_inventory_listing: { args: [], mode: 'rows', roles: OPERATIONAL_ROLES },
   mark_item_throw: { args: ['p_item_id', 'p_note'], mode: 'scalar', roles: OPERATIONAL_ROLES },
-  throw_lot: {
-    args: ['p_part', 'p_total_qty', 'p_unique_code'],
-    mode: 'void',
-    roles: OPERATIONAL_ROLES,
-  },
   get_log_rows: { args: ['p_from', 'p_to'], mode: 'rows', roles: OPERATIONAL_ROLES },
   get_monitoring_events: { args: ['p_from', 'p_to'], mode: 'rows', roles: OPERATIONAL_ROLES },
-  archive_week: { args: ['p_week_ending'], mode: 'void', roles: ADMIN_ROLES },
-  record_label: {
-    args: ['p_part', 'p_qty', 'p_print_type', 'p_mode'],
-    mode: 'void',
-    roles: LABEL_ROLES,
-  },
   create_print_labels: {
     args: ['p_station_code', 'p_items'],
     mode: 'rows',

@@ -39,13 +39,6 @@ const printStatusBody = z.object({
   failedUniqueCodes: z.array(z.string()),
 })
 
-const recordLabelBody = z.object({
-  part: z.string().trim().min(1),
-  qty: z.number().int().positive(),
-  printType: z.enum(['thermal', 'a4']),
-  mode: z.enum(['Normal', 'RE']),
-})
-
 export async function labelRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/labels/by-part', { preHandler: requireLabelsAccess }, async (request) => {
     const query = byPartQuery.parse(request.query)
@@ -96,20 +89,6 @@ export async function labelRoutes(app: FastifyInstance): Promise<void> {
       )
     )
     return rows
-  })
-
-  app.post('/api/labels/record', { preHandler: requireLabelsAccess }, async (request, reply) => {
-    const body = recordLabelBody.parse(request.body)
-    const user = authUser(request)
-    await withUser(user.id, (client) =>
-      client.query('select public.record_label($1, $2, $3, $4)', [
-        body.part,
-        body.qty,
-        body.printType,
-        body.mode,
-      ])
-    )
-    return reply.code(204).send()
   })
 
   app.post('/api/labels/print', { preHandler: requireLabelsAccess }, async (request) => {

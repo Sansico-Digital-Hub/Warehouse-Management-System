@@ -72,12 +72,6 @@ const markThrowSchema = z.object({
   note: z.string().trim().nullable().optional(),
 })
 
-const throwLotSchema = z.object({
-  part: z.string().trim().min(1),
-  qty: z.number().int().positive(),
-  uniqueCode: z.string().trim().nullable().optional(),
-})
-
 const scanItemSchema = z.object({
   locatorId: z.string().uuid(),
   itemName: z.string().trim().min(1),
@@ -94,11 +88,6 @@ const manualItemSchema = z.object({
 })
 
 const activeUniqueQuery = z.object({ unique: z.string().trim().min(1) })
-
-const inventoryQuery = z.object({
-  locator: z.string().optional(),
-  part: z.string().optional(),
-})
 
 const inventoryListingQuery = z.object({
   scope: z.enum(['recent', 'full']).optional(),
@@ -568,16 +557,6 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send()
   })
 
-  app.get('/api/outbound/history', { preHandler: requireOperational }, async (request) => {
-    const user = authUser(request)
-    const { rows } = await withUser(user.id, (client) =>
-      client.query(
-        'select * from public.outbound_transactions order by created_at desc limit 100'
-      )
-    )
-    return rows
-  })
-
   app.get('/api/relocations/history', { preHandler: requireOperational }, async (request) => {
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
@@ -626,19 +605,6 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return { count }
   })
 
-  app.post('/api/items/throw-lot', { preHandler: requireOperational }, async (request, reply) => {
-    const body = throwLotSchema.parse(request.body)
-    const user = authUser(request)
-    await withUser(user.id, (client) =>
-      client.query('select public.throw_lot($1, $2, $3)', [
-        body.part,
-        body.qty,
-        body.uniqueCode ?? null,
-      ])
-    )
-    return reply.code(204).send()
-  })
-
   app.post('/api/items/scan', { preHandler: requireOperational }, async (request) => {
     const body = scanItemSchema.parse(request.body)
     const user = authUser(request)
@@ -677,18 +643,6 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
       ])
     )
     return rows[0] ?? null
-  })
-
-  app.get('/api/inventory/lots', { preHandler: requireOperational }, async (request) => {
-    const query = inventoryQuery.parse(request.query)
-    const user = authUser(request)
-    const { rows } = await withUser(user.id, (client) =>
-      client.query('select * from public.get_inventory_lots($1, $2)', [
-        query.locator ?? null,
-        query.part ?? null,
-      ])
-    )
-    return rows
   })
 
   app.get('/api/inventory/listing', { preHandler: requireOperational }, async (request) => {
