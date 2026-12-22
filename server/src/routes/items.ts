@@ -850,7 +850,8 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
            coalesce(l.code, '-') as locator,
            sum(mi.qty)::int as qty,
            coalesce(string_agg(distinct nullif(${itemMdSql('mi')}, ''), ', '), '') as md,
-           min(coalesce(fi.occurred_at, mi.created_at)) as first_in_at
+           min(coalesce(fi.occurred_at, mi.created_at)) as first_in_at,
+           min(case when ${itemMdSql('mi')} = '' then coalesce(fi.occurred_at, mi.created_at) end) as non_md_first_in_at
          from matched_items mi
          left join public.locators l on l.id = mi.locator_id
          left join first_in fi on fi.unique_code = upper(trim(mi.unique_id))
@@ -902,7 +903,8 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
            mi.item_name as part,
            sum(mi.qty)::int as qty,
            coalesce(string_agg(distinct nullif(${itemMdSql('mi')}, ''), ', '), '') as md,
-           min(coalesce(fi.occurred_at, mi.created_at)) as first_in_at
+           min(coalesce(fi.occurred_at, mi.created_at)) as first_in_at,
+           min(case when ${itemMdSql('mi')} = '' then coalesce(fi.occurred_at, mi.created_at) end) as non_md_first_in_at
          from matched_items mi
          left join first_in fi on fi.unique_code = upper(trim(mi.unique_id))
          group by mi.item_name

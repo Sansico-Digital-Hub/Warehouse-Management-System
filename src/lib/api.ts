@@ -647,6 +647,7 @@ export interface InventoryPivotRow {
   md: string
   first_in_at: string
   first_in_display: string
+  non_md_first_in_at: string | null
 }
 
 interface InventoryPivotRaw {
@@ -654,6 +655,7 @@ interface InventoryPivotRaw {
   qty: number | string | null
   md?: string | null
   first_in_at: string
+  non_md_first_in_at?: string | null
 }
 
 export async function getInventoryPivot(
@@ -672,6 +674,7 @@ export async function getInventoryPivot(
     md: row.md ?? '',
     first_in_at: row.first_in_at,
     first_in_display: formatPivotDate(row.first_in_at),
+    non_md_first_in_at: row.non_md_first_in_at ?? null,
   }))
 }
 
@@ -681,6 +684,7 @@ export interface InventoryPivotLocatorRow {
   md: string
   first_in_at: string
   first_in_display: string
+  non_md_first_in_at: string | null
 }
 
 interface InventoryPivotLocatorRaw {
@@ -688,6 +692,7 @@ interface InventoryPivotLocatorRaw {
   qty: number | string | null
   md?: string | null
   first_in_at: string
+  non_md_first_in_at?: string | null
 }
 
 export async function getInventoryPivotByLocator(
@@ -705,6 +710,7 @@ export async function getInventoryPivotByLocator(
     md: row.md ?? '',
     first_in_at: row.first_in_at,
     first_in_display: formatPivotDate(row.first_in_at),
+    non_md_first_in_at: row.non_md_first_in_at ?? null,
   }))
 }
 

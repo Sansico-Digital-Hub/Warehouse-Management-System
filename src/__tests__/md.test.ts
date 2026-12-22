@@ -4,10 +4,16 @@ import {
   formatMdDate,
   formatMdMonth,
   formatMmyy,
+  getEntryAlertLevel,
+  getInspectionCategoryFromMd,
+  getItemAlertLevel,
+  getMdAlertLevel,
+  getMdAlertLevelFromTokens,
   getMdDate,
   getMdExpiryDate,
   getMdToken,
   getMdUsableUntilDate,
+  getPivotAlertLevel,
   isExpired,
   isManualItem,
   parseMdTag,
@@ -90,6 +96,54 @@ describe('isExpired', () => {
 
   it('keeps items without any MD safe', () => {
     expect(isExpired(item(), dec10)).toBe(false)
+  })
+})
+
+describe('alert levels', () => {
+  const oct1 = new Date(2026, 9, 1)
+  const oct31 = new Date(2026, 9, 31)
+  const nov1 = new Date(2026, 10, 1)
+  const dec31 = new Date(2026, 11, 31)
+  const jan1 = new Date(2027, 0, 1)
+
+  it('marks MD 1026 yellow from November through December and red starting January', () => {
+    const tag1026 = item({ item_name: 'JJN62-4B10 1026' })
+    expect(getMdAlertLevel(tag1026, oct1)).toBe('safe')
+    expect(getMdAlertLevel(tag1026, oct31)).toBe('safe')
+    expect(getMdAlertLevel(tag1026, nov1)).toBe('warning')
+    expect(getMdAlertLevel(tag1026, dec31)).toBe('warning')
+    expect(getMdAlertLevel(tag1026, jan1)).toBe('danger')
+  })
+
+  it('marks non-MD entries yellow at 2 months and red at 3 months', () => {
+    const entered = new Date(2026, 7, 1)
+    expect(getEntryAlertLevel(entered, new Date(2026, 8, 30))).toBe('safe')
+    expect(getEntryAlertLevel(entered, oct1)).toBe('warning')
+    expect(getEntryAlertLevel(entered, oct31)).toBe('warning')
+    expect(getEntryAlertLevel(entered, nov1)).toBe('danger')
+  })
+
+  it('uses MD only for MD items and entry age for non-MD items', () => {
+    const tag1026 = item({ item_name: 'JJN62-4B10 1026' })
+    const tag0926 = item({ item_name: 'JJN62-4B10 0926' })
+    expect(getItemAlertLevel(tag1026, new Date(2026, 0, 1), oct1)).toBe('safe')
+    expect(getItemAlertLevel(tag0926, dec31, dec31)).toBe('danger')
+    expect(getItemAlertLevel(item(), new Date(2026, 7, 1), nov1)).toBe('danger')
+  })
+
+  it('aggregates multiple MD tokens and mixed MD/non-MD groups by worst status', () => {
+    expect(getMdAlertLevelFromTokens('1026, 0926', dec31)).toBe('danger')
+    expect(getPivotAlertLevel('1026', null, dec31)).toBe('warning')
+    expect(getPivotAlertLevel('1026', new Date(2026, 7, 1), dec31)).toBe('danger')
+    expect(getPivotAlertLevel('', new Date(2026, 7, 1), nov1)).toBe('danger')
+  })
+
+  it('classifies only red items for Inspection and separates MD from non-MD', () => {
+    expect(getInspectionCategoryFromMd('0926', dec31, dec31)).toBe('md_expired')
+    expect(getInspectionCategoryFromMd('1026', oct1, dec31)).toBeNull()
+    expect(getInspectionCategoryFromMd('1026', new Date(2026, 0, 1), dec31)).toBeNull()
+    expect(getInspectionCategoryFromMd('', new Date(2026, 7, 1), nov1)).toBe('non_md_old')
+    expect(getInspectionCategoryFromMd('', new Date(2026, 7, 1), oct31)).toBeNull()
   })
 })
 

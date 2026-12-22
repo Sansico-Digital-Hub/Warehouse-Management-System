@@ -16,7 +16,9 @@ import {
   type InventoryTotals,
 } from '../../lib/api'
 import { exportRowsToExcel } from '../../lib/exportExcel'
+import { useToday } from '../../hooks/useToday'
 import { useVirtualRows } from '../../hooks/useVirtualRows'
+import { getItemAlertLevelFromMd, type AlertLevel } from '../../lib/md'
 
 type ColumnKey = 'locator' | 'part' | 'description' | 'qty' | 'md' | 'time'
 
@@ -60,12 +62,10 @@ function formatNumber(value: number): string {
   return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 }
 
-function isOlderThanMonths(iso: string, months: number): boolean {
-  const date = new Date(iso)
-  if (Number.isNaN(date.getTime())) return false
-  const threshold = new Date(date)
-  threshold.setMonth(threshold.getMonth() + months)
-  return Date.now() >= threshold.getTime()
+function inventoryRowClass(level: AlertLevel, isSelected: boolean): string {
+  if (level === 'danger') return 'bg-red-50 text-red-900 hover:bg-red-100'
+  if (level === 'warning') return 'bg-yellow-50 text-yellow-900 hover:bg-yellow-100'
+  return isSelected ? 'bg-blue-50' : 'bg-white hover:bg-slate-50'
 }
 
 function renderInventoryCell(column: ColumnKey, row: InventoryListingRow) {
@@ -132,6 +132,7 @@ function renderInventoryCell(column: ColumnKey, row: InventoryListingRow) {
 }
 
 export function InventoryPage() {
+  const today = useToday()
   const [rows, setRows] = useState<InventoryListingRow[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)

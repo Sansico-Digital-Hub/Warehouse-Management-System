@@ -8,6 +8,16 @@ export interface MdItemLike {
 export const EXPIRED_LABEL = 'Expired'
 
 export const MD_EXPIRY_MONTHS = 3
+export const MD_WARNING_MONTHS = 2
+
+export type AlertLevel = 'safe' | 'warning' | 'danger'
+export type InspectionCategory = 'md_expired' | 'non_md_old'
+
+const ALERT_RANK: Record<AlertLevel, number> = {
+  safe: 0,
+  warning: 1,
+  danger: 2,
+}
 
 const MMYY_TAG_RE = /(?:^|\s)((0[1-9]|1[0-2])(\d{2}))$/
 
@@ -68,12 +78,18 @@ function makeValidDate(year: number, month: number, day: number): Date | null {
   return date
 }
 
+function parseMdCode(raw: string): Date | null {
+  const match = MD_TAG_RE.exec(raw.trim())
+  if (!match) return null
+  const month = Number(match[1])
+  const year = 2000 + Number(raw.trim().slice(2))
+  return makeValidDate(year, month, 1)
+}
+
 export function parseMdTag(raw: string): Date | null {
   const match = MMYY_TAG_RE.exec(raw.trim())
   if (!match) return null
-  const month = Number(match[2])
-  const year = 2000 + Number(match[3])
-  return makeValidDate(year, month, 1)
+  return parseMdCode(match[1])
 }
 
 function parseIsoDate(value: string): Date | null {
@@ -111,6 +127,123 @@ export function isExpired(item: MdItemLike, today = new Date()): boolean {
   if (!expiryDate) return false
   const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate())
   return startOfToday.getTime() >= expiryDate.getTime()
+}
+
+function worseAlertLevel(...levels: AlertLevel[]): AlertLevel {
+  return levels.reduce<AlertLevel>(
+    (worst, level) => (ALERT_RANK[level] > ALERT_RANK[worst] ? level : worst),
+    'safe'
+  )
+}
+
+function addMonthsClamped(date: Date, months: number): Date {
+  const next = new Date(date)
+  const day = next.getDate()
+  next.setDate(1)
+  next.setMonth(next.getMonth() + months)
+  const lastDay = new Date(next.getFullYear(), next.getMonth() + 1, 0).getDate()
+  next.setDate(Math.min(day, lastDay))
+  return next
+}
+
+function extractMdDates(raw: string | null | undefined): Date[] {
+  if (!raw) return []
+  return raw
+    .split(',')
+    .map((part) => parseMdCode(part))
+    .filter((date): date is Date => date !== null)
+}
+
+function getMdDateAlertLevel(mdDate: Date | null, today: Date): AlertLevel {
+  if (!mdDate) return 'safe'
+  const expiryDate = new Date(mdDate.getFullYear(), mdDate.getMonth() + MD_EXPIRY_MONTHS, 1)
+  const warningDate = new Date(
+    expiryDate.getFullYear(),
+    expiryDate.getMonth() - MD_WARNING_MONTHS,
+    1
+  )
+  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  if (startOfToday.getTime() >= expiryDate.getTime()) return 'danger'
+  if (startOfToday.getTime() >= warningDate.getTime()) return 'warning'
+  return 'safe'
+}
+
+export function getMdAlertLevel(item: MdItemLike, today = new Date()): AlertLevel {
+  return getMdDateAlertLevel(getMdDate(item), today)
+}
+
+export function getMdAlertLevelFromTokens(
+  raw: string | null | undefined,
+  today = new Date()
+): AlertLevel {
+  const levels = extractMdDates(raw).map((mdDate) => getMdDateAlertLevel(mdDate, today))
+  return worseAlertLevel(...levels)
+}
+
+function parseEntryDate(value: string | Date | null | undefined): Date | null {
+  if (value === null || value === undefined) return null
+  const date = value instanceof Date ? value : new Date(value)
+  return Number.isNaN(date.getTime()) ? null : date
+}
+
+export function getEntryAlertLevel(
+  entryAt: string | Date | null | undefined,
+  today = new Date()
+): AlertLevel {
+  const entered = parseEntryDate(entryAt)
+  if (!entered) return 'safe'
+  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate())
+  const redDate = addMonthsClamped(entered, 3)
+  const redDay = new Date(redDate.getFullYear(), redDate.getMonth(), redDate.getDate())
+  if (startOfToday.getTime() >= redDay.getTime()) return 'danger'
+  const warningDate = addMonthsClamped(entered, 2)
+  const warningDay = new Date(
+    warningDate.getFullYear(),
+    warningDate.getMonth(),
+    warningDate.getDate()
+  )
+  if (startOfToday.getTime() >= warningDay.getTime()) return 'warning'
+  return 'safe'
+}
+
+export function getItemAlertLevel(
+  item: MdItemLike,
+  entryAt: string | Date | null | undefined,
+  today = new Date()
+): AlertLevel {
+  if (getMdDate(item)) return getMdAlertLevel(item, today)
+  return getEntryAlertLevel(entryAt, today)
+}
+
+export function getItemAlertLevelFromMd(
+  md: string | null | undefined,
+  entryAt: string | Date | null | undefined,
+  today = new Date()
+): AlertLevel {
+  if (extractMdDates(md).length > 0) return getMdAlertLevelFromTokens(md, today)
+  return getEntryAlertLevel(entryAt, today)
+}
+
+export function getPivotAlertLevel(
+  md: string | null | undefined,
+  nonMdEntryAt: string | Date | null | undefined,
+  today = new Date()
+): AlertLevel {
+  return worseAlertLevel(
+    getMdAlertLevelFromTokens(md, today),
+    getEntryAlertLevel(nonMdEntryAt, today)
+  )
+}
+
+export function getInspectionCategoryFromMd(
+  md: string | null | undefined,
+  entryAt: string | Date | null | undefined,
+  today = new Date()
+): InspectionCategory | null {
+  if (extractMdDates(md).length > 0) {
+    return getMdAlertLevelFromTokens(md, today) === 'danger' ? 'md_expired' : null
+  }
+  return getEntryAlertLevel(entryAt, today) === 'danger' ? 'non_md_old' : null
 }
 
 export function isManualItem(item: MdItemLike): boolean {
