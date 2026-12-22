@@ -3,10 +3,6 @@ import { parseScan } from './parser'
 
 export type LabelMode = 'Normal' | 'RE'
 
-export interface LabelStation {
-  code: string
-}
-
 export interface PrintLabelItemInput {
   part: string
   qty: number
@@ -26,10 +22,10 @@ export interface PlannedLabel extends PrintLabelItemInput {
   copyIndex: number
 }
 
-const STATION_KEY = 'wms.labelStationCode'
 const STATION_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-const UNIQUE_LENGTH = 16
+const UNIQUE_CENTISECOND_MS = 10
+let fallbackCompCode: string | null = null
 
 function randomAlphabetCode(length: number): string {
   const bytes = new Uint8Array(length)
@@ -43,49 +39,50 @@ function randomAlphabetCode(length: number): string {
   return Array.from(bytes, (byte) => STATION_ALPHABET[byte % STATION_ALPHABET.length]).join('')
 }
 
-export function generateLabelUnique(existing?: Set<string>): string {
-  for (let attempt = 0; attempt < 25; attempt += 1) {
-    const candidate = randomAlphabetCode(UNIQUE_LENGTH)
+function pad2(value: number): string {
+  return String(value).padStart(2, '0')
+}
+
+export function formatExcelLabelTimestamp(date: Date): string {
+  const rounded = new Date(Math.round(date.getTime() / UNIQUE_CENTISECOND_MS) * UNIQUE_CENTISECOND_MS)
+  return (
+    pad2(rounded.getFullYear() % 100) +
+    pad2(rounded.getMonth() + 1) +
+    pad2(rounded.getDate()) +
+    pad2(rounded.getHours()) +
+    pad2(rounded.getMinutes()) +
+    pad2(rounded.getSeconds()) +
+    pad2(Math.floor(rounded.getMilliseconds() / UNIQUE_CENTISECOND_MS))
+  )
+}
+
+export function buildLabelUnique(compName: string, date = new Date()): string {
+  const comp = normalizeCompCode(compName) ?? '000000'
+  return `${comp}${formatExcelLabelTimestamp(date)}`
+}
+
+export function generateLabelUnique(
+  existing?: Set<string>,
+  date = new Date(),
+  compName?: string
+): string {
+  const comp = compName
+    ? (normalizeCompCode(compName) ?? '000000')
+    : (fallbackCompCode ??= randomAlphabetCode(6))
+  const baseTime = Math.round(date.getTime() / UNIQUE_CENTISECOND_MS) * UNIQUE_CENTISECOND_MS
+
+  for (let attempt = 0; attempt < 10000; attempt += 1) {
+    const candidate = buildLabelUnique(comp, new Date(baseTime + attempt * UNIQUE_CENTISECOND_MS))
     if (!existing || !existing.has(candidate)) return candidate
   }
 
-  const fallback = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`
-    .toUpperCase()
-    .replace(/[^A-Z0-9]/g, '')
-  return fallback.slice(-UNIQUE_LENGTH).padStart(UNIQUE_LENGTH, '0')
+  throw new Error('Unable to generate a unique label code')
 }
 
-export function normalizeStationCode(raw: string): string | null {
-  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9]/g, '')
-  if (!cleaned) return null
+export function normalizeCompCode(raw: string): string | null {
+  const cleaned = raw.toUpperCase().replace(/[^A-Z0-9-]/g, '')
+  if (!/[A-Z0-9]/.test(cleaned)) return null
   return cleaned.slice(-6).padStart(6, '0')
-}
-
-export function generateStationCode(): string {
-  return randomAlphabetCode(6)
-}
-
-export function getStationCode(): string {
-  const configured = normalizeStationCode(
-    (import.meta.env.VITE_LABEL_STATION_CODE as string | undefined) ?? ''
-  )
-  if (configured) return configured
-
-  if (typeof localStorage === 'undefined') return generateStationCode()
-
-  const stored = normalizeStationCode(localStorage.getItem(STATION_KEY) ?? '')
-  if (stored) return stored
-
-  const generated = generateStationCode()
-  localStorage.setItem(STATION_KEY, generated)
-  return generated
-}
-
-export function setStationCode(raw: string): string {
-  const normalized = normalizeStationCode(raw)
-  if (!normalized) throw new Error('Station code must contain at least one alphanumeric character')
-  if (typeof localStorage !== 'undefined') localStorage.setItem(STATION_KEY, normalized)
-  return normalized
 }
 
 export function formatMonthLabel(date = new Date()): string {
@@ -133,7 +130,8 @@ export function validatePrintItem(
 
 export function buildPrintPlan(
   items: PrintLabelItemInput[],
-  existingUniques: Set<string> = new Set<string>()
+  existingUniques: Set<string> = new Set<string>(),
+  compName?: string
 ): PlannedLabel[] {
   const rows: PlannedLabel[] = []
   const used = new Set(existingUniques)
@@ -141,7 +139,7 @@ export function buildPrintPlan(
   for (const item of items) {
     const printName = labelPartForPrint(item)
     for (let copyIndex = 1; copyIndex <= item.copies; copyIndex += 1) {
-      const uniqueCode = generateLabelUnique(used)
+      const uniqueCode = generateLabelUnique(used, new Date(), compName)
       used.add(uniqueCode)
       rows.push({
         ...item,

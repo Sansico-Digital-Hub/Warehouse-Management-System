@@ -19,6 +19,7 @@ export interface Database {
           nik: string
           role: 'staff' | 'admin' | 'user-desktop' | 'admin-pc' | 'super-admin'
           approved: boolean
+          comp_code: string | null
           created_at: string
         }
         Insert: {
@@ -27,6 +28,7 @@ export interface Database {
           nik: string
           role?: 'staff' | 'admin' | 'user-desktop' | 'admin-pc' | 'super-admin'
           approved?: boolean
+          comp_code?: string | null
           created_at?: string
         }
         Update: {
@@ -35,6 +37,7 @@ export interface Database {
           nik?: string
           role?: 'staff' | 'admin' | 'user-desktop' | 'admin-pc' | 'super-admin'
           approved?: boolean
+          comp_code?: string | null
           created_at?: string
         }
       }
@@ -678,6 +681,10 @@ export interface Database {
       admin_delete_user: {
         Args: { target_user_id: string }
         Returns: undefined
+      }
+      admin_set_comp_code: {
+        Args: { target_user_id: string; p_comp_code: string }
+        Returns: string | null
       }
       get_locator_summary: {
         Args: Record<PropertyKey, never>

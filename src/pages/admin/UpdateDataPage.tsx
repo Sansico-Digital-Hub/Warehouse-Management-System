@@ -712,7 +712,7 @@ export function UpdateDataPage() {
                         onClick={(event) => handleRowClick(event, row)}
                         aria-selected={isSelected}
                         className={`h-9 cursor-pointer select-none ${
-                          isSelected ? 'bg-blue-50' : 'hover:bg-slate-50'
+                          isSelected ? 'bg-blue-100' : 'hover:bg-slate-50'
                         }`}
                       >
                         <td className="border-r border-slate-200 px-3 py-1.5 text-center font-mono text-slate-500">

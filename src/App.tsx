@@ -57,7 +57,7 @@ export default function App() {
             <Route
               path="/"
               element={
-                <ProtectedRoute>
+                <ProtectedRoute staffOnly>
                   <DashboardPage />
                 </ProtectedRoute>
               }

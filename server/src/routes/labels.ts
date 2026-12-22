@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { withUser } from '../db.js'
+import { ApiError } from '../errors.js'
 import { authUser, requireLabelsAccess } from '../auth/middleware.js'
 
 const byPartQuery = z.object({ part: z.string().trim().min(1) })
@@ -16,7 +17,7 @@ const printLogQuery = z.object({
 })
 
 const createLabelsBody = z.object({
-  stationCode: z.string().trim().min(1),
+  stationCode: z.string().trim().min(1).optional(),
   items: z.array(
     z.object({
       part: z.string(),
@@ -114,12 +115,20 @@ export async function labelRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/labels/print', { preHandler: requireLabelsAccess }, async (request) => {
     const body = createLabelsBody.parse(request.body)
     const user = authUser(request)
-    const { rows } = await withUser(user.id, (client) =>
-      client.query('select * from public.create_print_labels($1, $2::jsonb)', [
-        body.stationCode,
+    const { rows } = await withUser(user.id, async (client) => {
+      const profile = await client.query<{ comp_code: string | null }>(
+        'select comp_code from public.profiles where id = $1',
+        [user.id]
+      )
+      const compCode = profile.rows[0]?.comp_code?.trim()
+      if (!compCode) {
+        throw new ApiError(400, 'Comp code belum diatur untuk akun ini.', 'COMP_CODE_REQUIRED')
+      }
+      return client.query('select * from public.create_print_labels($1, $2::jsonb)', [
+        compCode,
         JSON.stringify(body.items),
       ])
-    )
+    })
     return rows
   })
 

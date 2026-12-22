@@ -220,6 +220,76 @@ describe('API route integration & role matrix', () => {
     )
   })
 
+  it('allows only super-admin to set Comp Code', async () => {
+    const adminCookie = await cookieFor('admin')
+    const superCookie = await cookieFor('super-admin')
+
+    const denied = await app.inject({
+      method: 'PATCH',
+      url: `/api/profiles/${TARGET_ID}/comp-code`,
+      headers: { cookie: adminCookie },
+      payload: { compCode: 'NER-WH' },
+    })
+    expect(denied.statusCode).toBe(403)
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ comp_code: 'NER-WH' }], rowCount: 1 })
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/api/profiles/${TARGET_ID}/comp-code`,
+      headers: { cookie: superCookie },
+      payload: { compCode: 'NER-WH' },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({ compCode: 'NER-WH' })
+    expect(mockQuery).toHaveBeenCalledWith('select public.admin_set_comp_code($1, $2) as comp_code', [
+      TARGET_ID,
+      'NER-WH',
+    ])
+    expect(mockQuery).toHaveBeenCalledWith(
+      expect.stringContaining('api_write_audit_log'),
+      expect.arrayContaining([USER_ID, 'admin_set_comp_code', TARGET_ID])
+    )
+  })
+
+  it('requires the account Comp Code when saving printed labels', async () => {
+    const adminPcCookie = await cookieFor('admin-pc')
+    const items = [
+      {
+        part: 'JNJ62-4B10',
+        print_name: 'JNJ62-4B10',
+        qty: 400,
+        mode: 'Normal',
+        unique_code: 'NER-WH26110300333705',
+      },
+    ]
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ comp_code: null }], rowCount: 1 })
+    const missing = await app.inject({
+      method: 'POST',
+      url: '/api/labels/print',
+      headers: { cookie: adminPcCookie },
+      payload: { items },
+    })
+    expect(missing.statusCode).toBe(400)
+    expect(missing.json().code).toBe('COMP_CODE_REQUIRED')
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ comp_code: 'NER-WH' }], rowCount: 1 })
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: 'label-1' }], rowCount: 1 })
+    const ok = await app.inject({
+      method: 'POST',
+      url: '/api/labels/print',
+      headers: { cookie: adminPcCookie },
+      payload: { items },
+    })
+    expect(ok.statusCode).toBe(200)
+    expect(ok.json()).toEqual([{ id: 'label-1' }])
+    expect(mockQuery).toHaveBeenCalledWith('select * from public.create_print_labels($1, $2::jsonb)', [
+      'NER-WH',
+      JSON.stringify(items),
+    ])
+  })
+
   it('batches throw and outbound scan requests', async () => {
     const staffCookie = await cookieFor('staff')
     const ids = [TARGET_ID, '00000000-0000-0000-0000-000000000003']
@@ -405,5 +475,37 @@ describe('API route integration & role matrix', () => {
       expect.stringContaining('lower(i.item_name) like $2'),
       ['jkg', 'jkg%']
     )
+  })
+
+  it('allows pivot endpoints for all operational roles except admin-pc', async () => {
+    const pivotUrls = [
+      '/api/inventory/pivot?part=PART-A',
+      '/api/inventory/pivot-locator?locator=A1-01',
+      '/api/inventory/pivot-items?part=PART-A&locator=A1-01',
+      '/api/inventory/pivot-suggestions?q=part',
+    ]
+
+    for (const role of ['staff', 'user-desktop', 'admin', 'super-admin']) {
+      const cookie = await cookieFor(role)
+      for (const url of pivotUrls) {
+        const res = await app.inject({
+          method: 'GET',
+          url,
+          headers: { cookie },
+        })
+        expect(res.statusCode).toBe(200)
+      }
+    }
+
+    const adminPcCookie = await cookieFor('admin-pc')
+    for (const url of pivotUrls) {
+      const res = await app.inject({
+        method: 'GET',
+        url,
+        headers: { cookie: adminPcCookie },
+      })
+      expect(res.statusCode).toBe(403)
+      expect(res.json().code).toBe('FORBIDDEN')
+    }
   })
 })

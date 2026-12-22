@@ -62,6 +62,17 @@ export async function adminSetUser(
   await http.patch<void>(`/api/profiles/${userId}`, { approved, role })
 }
 
+export async function adminSetCompCode(
+  userId: string,
+  compCode: string
+): Promise<string | null> {
+  const data = await http.patch<{ compCode: string | null }>(
+    `/api/profiles/${userId}/comp-code`,
+    { compCode }
+  )
+  return data.compCode ?? null
+}
+
 export async function adminDeleteUser(userId: string): Promise<void> {
   await http.delete<void>(`/api/profiles/${userId}`)
 }

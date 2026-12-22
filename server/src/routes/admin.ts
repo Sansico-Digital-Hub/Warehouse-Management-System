@@ -9,6 +9,9 @@ const setUserBody = z.object({
   approved: z.boolean(),
   role: z.enum(['staff', 'admin', 'user-desktop', 'admin-pc', 'super-admin']),
 })
+const setCompCodeBody = z.object({
+  compCode: z.string().trim().max(64),
+})
 const locatorBody = z.object({ locatorId: z.string().uuid() })
 
 export async function adminRoutes(app: FastifyInstance): Promise<void> {
@@ -50,6 +53,31 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
         ip: request.ip,
       })
       return reply.code(204).send()
+    }
+  )
+
+  app.patch(
+    '/api/profiles/:id/comp-code',
+    { preHandler: requireRole('super-admin') },
+    async (request) => {
+      const params = idParams.parse(request.params)
+      const body = setCompCodeBody.parse(request.body)
+      const user = authUser(request)
+      const { rows } = await withUser(user.id, (client) =>
+        client.query<{ comp_code: string | null }>(
+          'select public.admin_set_comp_code($1, $2) as comp_code',
+          [params.id, body.compCode]
+        )
+      )
+      const compCode = rows[0]?.comp_code ?? null
+      await writeAuditLog({
+        actorId: user.id,
+        action: 'admin_set_comp_code',
+        targetId: params.id,
+        metadata: { compCode },
+        ip: request.ip,
+      })
+      return { compCode }
     }
   )
 

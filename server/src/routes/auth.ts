@@ -31,6 +31,7 @@ interface CredentialRow {
   role: string
   approved: boolean
   must_change_password: boolean
+  comp_code?: string | null
 }
 
 interface ProfileRow {
@@ -40,6 +41,7 @@ interface ProfileRow {
   role: string
   approved: boolean
   must_change_password: boolean
+  comp_code: string | null
 }
 
 const loginSchema = z.object({
@@ -82,6 +84,7 @@ function publicUser(row: CredentialRow | ProfileRow) {
     nik: row.nik,
     role: row.role,
     approved: row.approved,
+    compCode: row.comp_code ?? null,
     mustChangePassword: mustChange,
   }
 }
@@ -96,7 +99,7 @@ async function getCredentials(nik: string): Promise<CredentialRow | null> {
 async function getProfile(userId: string): Promise<ProfileRow | null> {
   return withUser(userId, async (client) => {
     const { rows } = await client.query<ProfileRow>(
-      `select id, name, nik, role, approved, must_change_password
+      `select id, name, nik, role, approved, must_change_password, comp_code
          from public.profiles
         where id = $1`,
       [userId]
@@ -194,7 +197,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
     await recordAttempt(identifier, true)
 
-    const user = publicUser(credentials)
+    const profile = await getProfile(credentials.user_id)
+    const user = publicUser(profile ?? credentials)
     await issueSession(reply, request, user)
     return { user }
   })
@@ -227,7 +231,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
     const credentials = await getCredentials(nik)
     if (!credentials) throw new ApiError(500, 'Gagal membaca akun baru.')
 
-    const user = publicUser(credentials)
+    const profile = await getProfile(userId)
+    const user = publicUser(profile ?? credentials)
     await issueSession(reply, request, user)
     return { user, needsConfirmation: false }
   })
@@ -379,7 +384,8 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
 
       const credentials = await getCredentials(nik)
       if (!credentials) throw new ApiError(500, 'Gagal membaca akun baru.')
-      return { user: publicUser(credentials) }
+      const profile = await getProfile(userId)
+      return { user: publicUser(profile ?? credentials) }
     }
   )
 }

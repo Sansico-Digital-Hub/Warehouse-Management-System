@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react'
-import { adminDeleteUser, adminSetUser, getProfiles, type Profile } from '../../lib/api'
+import {
+  adminDeleteUser,
+  adminSetCompCode,
+  adminSetUser,
+  getProfiles,
+  type Profile,
+} from '../../lib/api'
 import { useAuth } from '../../contexts/AuthContext'
 
 type UserRole = Profile['role']
@@ -40,6 +46,8 @@ export function ManageUsersPage() {
   const [error, setError] = useState<string | null>(null)
   const [successNotice, setSuccessNotice] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
+  const [compCodeBusyId, setCompCodeBusyId] = useState<string | null>(null)
+  const [compCodeDrafts, setCompCodeDrafts] = useState<Record<string, string>>({})
   const [globalSearch, setGlobalSearch] = useState('')
   const [roleFilter, setRoleFilter] = useState<UserRole[] | null>(null)
   const [rolePopover, setRolePopover] = useState<RolePopoverState | null>(null)
@@ -65,6 +73,7 @@ export function ManageUsersPage() {
           return a.name.localeCompare(b.name)
         })
       )
+      setCompCodeDrafts({})
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load user list')
     } finally {
@@ -203,6 +212,43 @@ export function ManageUsersPage() {
     }
   }
 
+  const clearCompCodeDraft = (userId: string) => {
+    setCompCodeDrafts((prev) => {
+      const next = { ...prev }
+      delete next[userId]
+      return next
+    })
+  }
+
+  const saveCompCode = async (row: Profile) => {
+    const draft = compCodeDrafts[row.id]
+    if (draft === undefined) return
+    const current = (row.comp_code ?? '').toUpperCase()
+    if (draft.trim().toUpperCase() === current) {
+      clearCompCodeDraft(row.id)
+      return
+    }
+
+    setCompCodeBusyId(row.id)
+    setError(null)
+    try {
+      const saved = await adminSetCompCode(row.id, draft)
+      setProfiles((prev) =>
+        prev.map((profile) => (profile.id === row.id ? { ...profile, comp_code: saved } : profile))
+      )
+      clearCompCodeDraft(row.id)
+      showSuccess(
+        saved
+          ? `${row.name}'s Comp Code has been updated to ${saved}.`
+          : `${row.name}'s Comp Code has been cleared.`
+      )
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to update Comp Code')
+    } finally {
+      setCompCodeBusyId(null)
+    }
+  }
+
   const confirmDelete = async () => {
     if (!usersToDelete?.length) return
     const targets = usersToDelete
@@ -316,6 +362,9 @@ export function ManageUsersPage() {
                     </div>
                   </th>
                   <th className="border-r border-slate-200 px-2.5 py-2 text-[11px] font-bold uppercase text-slate-600">
+                    Comp Code
+                  </th>
+                  <th className="border-r border-slate-200 px-2.5 py-2 text-[11px] font-bold uppercase text-slate-600">
                     Status
                   </th>
                   <th className="px-2.5 py-2 text-[11px] font-bold uppercase text-slate-600">
@@ -326,7 +375,7 @@ export function ManageUsersPage() {
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-16 text-center text-sm text-slate-500">
+                    <td colSpan={6} className="px-4 py-16 text-center text-sm text-slate-500">
                       <div className="flex flex-col items-center gap-2">
                         <span className="material-symbols-outlined animate-spin text-2xl text-[#1E3A8A]">
                           progress_activity
@@ -337,7 +386,7 @@ export function ManageUsersPage() {
                   </tr>
                 ) : filteredProfiles.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-16 text-center text-sm text-slate-500">
+                    <td colSpan={6} className="px-4 py-16 text-center text-sm text-slate-500">
                       <div className="flex flex-col items-center gap-2">
                         <span className="material-symbols-outlined text-4xl text-slate-300">
                           table_rows
@@ -355,6 +404,8 @@ export function ManageUsersPage() {
                     const isSelf = row.id === user?.id
                     const isSelected = selectedIds.includes(row.id)
                     const busy = busyId === row.id
+                    const compCodeEligible = row.role === 'super-admin' || row.role === 'admin-pc'
+                    const compCodeBusy = compCodeBusyId === row.id
                     return (
                       <tr
                         key={row.id}
@@ -364,7 +415,7 @@ export function ManageUsersPage() {
                           isSelf ? 'cursor-default' : 'cursor-pointer'
                         } ${
                           isSelected
-                            ? 'bg-blue-50'
+                            ? 'bg-blue-100'
                             : row.approved
                               ? 'bg-white hover:bg-slate-50'
                               : 'bg-amber-50/60 hover:bg-amber-50'
@@ -392,6 +443,41 @@ export function ManageUsersPage() {
                               </option>
                             ))}
                           </select>
+                        </td>
+                        <td
+                          className="border-r border-slate-200 px-2.5 py-1 text-left whitespace-nowrap"
+                          onClick={(event) => event.stopPropagation()}
+                        >
+                          {compCodeEligible ? (
+                            <input
+                              value={compCodeDrafts[row.id] ?? row.comp_code ?? ''}
+                              maxLength={6}
+                              disabled={compCodeBusy || !user?.isSuperAdmin}
+                              placeholder="Set code"
+                              aria-label={`Comp Code for ${row.name}`}
+                              title="6-character CompName prefix for label unique codes"
+                              onClick={(event) => event.stopPropagation()}
+                              onChange={(event) =>
+                                setCompCodeDrafts((prev) => ({
+                                  ...prev,
+                                  [row.id]: event.target.value
+                                    .toUpperCase()
+                                    .replace(/[^A-Z0-9-]/g, '')
+                                    .slice(0, 6),
+                                }))
+                              }
+                              onBlur={() => void saveCompCode(row)}
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') {
+                                  event.preventDefault()
+                                  event.currentTarget.blur()
+                                }
+                              }}
+                              className="w-24 rounded-md border border-slate-300 bg-white px-2 py-1 font-mono text-xs uppercase text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A] disabled:cursor-not-allowed disabled:bg-slate-100 disabled:opacity-60"
+                            />
+                          ) : (
+                            <span className="text-xs text-slate-400">-</span>
+                          )}
                         </td>
                         <td className="border-r border-slate-200 px-2.5 py-1 text-left whitespace-nowrap">
                           {row.approved ? (

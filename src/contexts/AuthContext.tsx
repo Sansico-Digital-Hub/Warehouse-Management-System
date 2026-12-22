@@ -8,6 +8,7 @@ export interface AuthUser {
   nik: string
   role: 'staff' | 'admin' | 'user-desktop' | 'admin-pc' | 'super-admin'
   approved: boolean
+  compCode: string | null
   isAdmin: boolean
   isAdminPc: boolean
   isSuperAdmin: boolean
@@ -20,6 +21,7 @@ export interface UserProfile {
   nik: string
   role: AuthUser['role']
   approved: boolean
+  compCode: string | null
   mustChangePassword: boolean
 }
 
@@ -38,6 +40,7 @@ interface ApiUser {
   nik: string
   role: AuthUser['role']
   approved: boolean
+  compCode?: string | null
   mustChangePassword?: boolean
 }
 
@@ -58,7 +61,7 @@ const AuthContext = createContext<AuthContextValue>({
   user: null,
   profile: null,
   refreshProfile: async () => null,
-  signIn: async () => ({ id: '', name: '', nik: '', role: 'staff', approved: false, isAdmin: false, isAdminPc: false, isSuperAdmin: false, isUserDesktop: false }),
+  signIn: async () => ({ id: '', name: '', nik: '', role: 'staff', approved: false, compCode: null, isAdmin: false, isAdminPc: false, isSuperAdmin: false, isUserDesktop: false }),
   signUp: async () => ({ user: null, needsConfirmation: false }),
   signOut: async () => { },
 })
@@ -71,6 +74,7 @@ function authUserFromApi(row: ApiUser | null): AuthUser | null {
     nik: row.nik,
     role: row.role,
     approved: row.approved,
+    compCode: row.compCode ?? null,
     isAdmin: row.role === 'admin' && row.approved,
     isAdminPc: row.role === 'admin-pc' && row.approved,
     isSuperAdmin: row.role === 'super-admin' && row.approved,
@@ -85,6 +89,7 @@ function profileFromApi(row: ApiUser): UserProfile {
     nik: row.nik,
     role: row.role,
     approved: row.approved,
+    compCode: row.compCode ?? null,
     mustChangePassword: Boolean(row.mustChangePassword),
   }
 }

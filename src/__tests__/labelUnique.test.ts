@@ -1,19 +1,31 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildLabelPayload,
+  buildLabelUnique,
   buildPrintPlan,
+  formatExcelLabelTimestamp,
   formatMonthLabel,
   generateLabelUnique,
-  normalizeStationCode,
+  normalizeCompCode,
   validatePrintItem,
 } from '../lib/label'
 import { parseScan } from '../lib/parser'
 
 describe('canonical label helpers', () => {
-  it('normalises station codes to the rightmost six characters', () => {
-    expect(normalizeStationCode('workstation-1')).toBe('ATION1')
-    expect(normalizeStationCode('abc')).toBe('000ABC')
-    expect(normalizeStationCode('---')).toBeNull()
+  it('normalises comp codes to the rightmost six characters', () => {
+    expect(normalizeCompCode('workstation-1')).toBe('TION-1')
+    expect(normalizeCompCode('NER-WH')).toBe('NER-WH')
+    expect(normalizeCompCode('abc')).toBe('000ABC')
+    expect(normalizeCompCode('---')).toBeNull()
+  })
+
+  it('matches the Excel/VBA unique timestamp formula with centisecond precision', () => {
+    const date = new Date(2026, 10, 3, 0, 33, 37, 50)
+    expect(formatExcelLabelTimestamp(date)).toBe('26110300333705')
+    expect(buildLabelUnique('NER-WH', date)).toBe('NER-WH26110300333705')
+    expect(buildLabelUnique('NER-WH', new Date(2026, 10, 3, 0, 33, 37, 996))).toBe(
+      'NER-WH26110300333800'
+    )
   })
 
   it('formats the label month', () => {
@@ -48,11 +60,26 @@ describe('print plan (1 printed label = 1 unique QR Code)', () => {
     expect(new Set(rows.map((row) => row.uniqueCode)).size).toBe(4)
   })
 
-  it('generates unique codes that are alphanumeric with no dots or spaces', () => {
+  it('uses the account comp code as the unique prefix for print plans', () => {
+    const date = new Date(2026, 10, 3, 0, 33, 37, 50)
+    const rows = buildPrintPlan(
+      [{ part: 'JNJ62-4B10', qty: 400, copies: 2, mode: 'Normal' }],
+      new Set(),
+      'NER-WH'
+    )
+
+    expect(rows.every((row) => row.uniqueCode.startsWith('NER-WH'))).toBe(true)
+    expect(rows.every((row) => row.uniqueCode.length === 20)).toBe(true)
+    expect(buildLabelUnique('NER-WH', date)).toBe('NER-WH26110300333705')
+  })
+
+  it('generates 20-character unique codes with no dots or spaces', () => {
     const codes = new Set<string>()
     for (let index = 0; index < 250; index += 1) {
-      const code = generateLabelUnique(codes)
-      expect(code).toMatch(/^[A-Z0-9]{16}$/)
+      const code = generateLabelUnique(codes, new Date(2026, 10, 3, 0, 33, 37, 50), 'NER-WH')
+      expect(code).toMatch(/^[A-Z0-9-]{20}$/)
+      expect(code).not.toMatch(/[.\s]/)
+      expect(code.startsWith('NER-WH2611030033')).toBe(true)
       codes.add(code)
     }
     expect(codes.size).toBe(250)

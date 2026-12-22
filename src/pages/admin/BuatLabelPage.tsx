@@ -1,5 +1,4 @@
 import { useEffect, useMemo, useState } from 'react'
-import { PrintableThermalLabel } from '../../components/PrintableThermalLabel'
 import { PrintLogPanel } from '../../components/PrintLogPanel'
 import { SearchableSelect } from '../../components/SearchableSelect'
 import { ThermalPrintRoot } from '../../components/ThermalPrintRoot'
@@ -8,7 +7,6 @@ import { useThermalPrint } from '../../hooks/useThermalPrint'
 import {
   createPrintLabels,
   findRecentLabelUniques,
-  getLabelByPart,
   getPartsMaster,
   type PartMaster,
 } from '../../lib/api'
@@ -17,14 +15,12 @@ import {
   buildPrintPlan,
   formatMonthLabel,
   generateLabelUnique,
-  getStationCode,
   labelPartForPrint,
-  setStationCode,
+  normalizeCompCode,
   validatePrintItem,
   type LabelMode,
   type PlannedLabel,
 } from '../../lib/label'
-import type { LabelForPrint } from '../../lib/printAgent'
 
 interface QueueRow extends PlannedLabel {
   id: string
@@ -65,19 +61,6 @@ function makeId(): string {
   return `${Date.now()}-${Math.random()}`
 }
 
-function toLabelForPrint(row: QueueRow): LabelForPrint {
-  return {
-    uniqueCode: row.uniqueCode,
-    payload: row.payload,
-    part: row.printName ?? row.part,
-    qty: row.qty,
-    description: row.description ?? null,
-    monthLabel: row.monthLabel ?? null,
-    fromLoc: row.fromLoc ?? null,
-    toLoc: row.toLoc ?? null,
-  }
-}
-
 const UNIQUE_WINDOW_MS = 24 * 60 * 60 * 1000
 
 /**
@@ -85,12 +68,12 @@ const UNIQUE_WINDOW_MS = 24 * 60 * 60 * 1000
  * the `labels` table for the last 24 hours. Any code that already exists is
  * replaced with a brand-new code so printed data never becomes ambiguous.
  */
-async function replaceDuplicateUniques(rows: QueueRow[]): Promise<QueueRow[]> {
+async function replaceDuplicateUniques(rows: QueueRow[], compCode: string): Promise<QueueRow[]> {
   const since = new Date(Date.now() - UNIQUE_WINDOW_MS).toISOString()
   const used = new Set<string>()
 
   const screened = rows.map((row) => {
-    const uniqueCode = generateLabelUnique(used)
+    const uniqueCode = generateLabelUnique(used, new Date(), compCode)
     const printName = row.mdCode ? labelPartForPrint(row) : (row.printName ?? labelPartForPrint(row))
     used.add(uniqueCode)
     return {
@@ -109,7 +92,7 @@ async function replaceDuplicateUniques(rows: QueueRow[]): Promise<QueueRow[]> {
     const duplicates = screened.filter((row) => existing.has(row.uniqueCode.toUpperCase()))
     if (duplicates.length === 0) break
     for (const row of duplicates) {
-      const uniqueCode = generateLabelUnique(used)
+      const uniqueCode = generateLabelUnique(used, new Date(), compCode)
       const printName = row.mdCode
         ? labelPartForPrint(row)
         : (row.printName ?? labelPartForPrint(row))
@@ -124,21 +107,25 @@ async function replaceDuplicateUniques(rows: QueueRow[]): Promise<QueueRow[]> {
 }
 
 export function BuatLabelPage() {
-  const { user } = useAuth()
+  const { user, refreshProfile } = useAuth()
   const isAdminPc = !!user?.isAdminPc
   const roleLabel = user?.isSuperAdmin ? 'SUPER-ADMIN' : isAdminPc ? 'ADMIN-PC' : 'ADMIN'
+  const compCode = normalizeCompCode(user?.compCode ?? '') ?? ''
   const [parts, setParts] = useState<PartMaster[]>([])
   const [selectedPart, setSelectedPart] = useState('')
   const [qty, setQty] = useState('400')
   const [copies, setCopies] = useState('1')
   const [mode, setMode] = useState<LabelMode>('Normal')
-  const [stationCode, setStationCodeState] = useState(() => getStationCode())
   const [mdCode, setMdCode] = useState('')
   const [queue, setQueue] = useState<QueueRow[]>(() => loadStoredQueue())
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [isLogOpen, setIsLogOpen] = useState(false)
   const { print, job } = useThermalPrint()
+
+  useEffect(() => {
+    void refreshProfile()
+  }, [refreshProfile])
 
   useEffect(() => {
     if (typeof localStorage === 'undefined') return
@@ -186,52 +173,28 @@ export function BuatLabelPage() {
     [parts]
   )
 
-  const previewPart = selectedPart ? selectedPart.trim().toUpperCase() : '-'
-  const previewMdCode = selected?.needs_md ? mdCode.trim() : null
-  const previewUnique = useMemo(
-    () => generateLabelUnique(),
-    [previewPart, qty, copies, mode, previewMdCode, selected?.needs_md]
-  )
-  const previewRow: QueueRow = queue[0] ?? {
-    id: 'preview',
-    part: previewPart,
-    qty: Number(qty) || 0,
-    copies: Number(copies) || 1,
-    mode,
-    needsMd: !!selected?.needs_md,
-    mdCode: previewMdCode,
-    printName: labelPartForPrint({
-      part: previewPart,
-      needsMd: !!selected?.needs_md,
-      mdCode: previewMdCode,
-    }),
-    fromLoc: selected?.from_loc ?? null,
-    toLoc: selected?.to_loc ?? null,
-    monthLabel: formatMonthLabel(),
-    uniqueCode: previewUnique,
-    payload: buildLabelPayload(
-      {
-        part: previewPart,
-        qty: Number(qty) || 0,
-        needsMd: !!selected?.needs_md,
-        mdCode: previewMdCode,
-      },
-      previewUnique
-    ),
-    copyIndex: 1,
-    description: selected?.description ?? null,
-  }
-
-  function handleStationChange(raw: string) {
-    try {
-      setStationCodeState(setStationCode(raw))
-    } catch {
-      setStationCodeState(raw.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6))
+  const previewPayload = useMemo(() => {
+    if (queue.length > 0) return queue[queue.length - 1].payload
+    if (!compCode || !selected || !selectedPart.trim()) return ''
+    const item = {
+      part: selectedPart,
+      qty: Number(qty),
+      copies: Number(copies),
+      mode,
+      needsMd: !!selected.needs_md,
+      mdCode: selected.needs_md ? mdCode.trim() : null,
     }
-  }
+    if (validatePrintItem(item, parts)) return ''
+    const unique = generateLabelUnique(undefined, new Date(), compCode)
+    return buildLabelPayload(item, unique)
+  }, [queue, compCode, selected, selectedPart, qty, copies, mode, mdCode, parts])
 
   async function addToQueue() {
     setError(null)
+    if (!compCode) {
+      setError('Comp Code belum diatur untuk akun ini. Minta super-admin mengisi Comp Code di Manage Users.')
+      return
+    }
     const item = {
       part: selectedPart,
       qty: Number(qty),
@@ -248,15 +211,12 @@ export function BuatLabelPage() {
       setError(validation)
       return
     }
-    if (mode === 'RE') {
-      const existing = await getLabelByPart(item.part.trim().toUpperCase())
-      if (!existing) {
-        setError('No existing canonical label found for this Part Number yet')
-        return
-      }
-    }
 
-    const planned = buildPrintPlan([item], new Set(queue.map((row) => row.uniqueCode)))
+    const planned = buildPrintPlan(
+      [item],
+      new Set(queue.map((row) => row.uniqueCode)),
+      compCode
+    )
     const rows = planned.map((row) => ({
       ...row,
       id: makeId(),
@@ -284,9 +244,16 @@ export function BuatLabelPage() {
     setBusy(true)
 
     try {
+      const freshProfile = await refreshProfile()
+      const activeCompCode = normalizeCompCode(freshProfile?.compCode ?? compCode) ?? ''
+      if (!activeCompCode) {
+        setError('Comp Code belum diatur untuk akun ini. Minta super-admin mengisi Comp Code di Manage Users.')
+        return
+      }
+
       let freshQueue: QueueRow[]
       try {
-        freshQueue = await replaceDuplicateUniques(queue)
+        freshQueue = await replaceDuplicateUniques(queue, activeCompCode)
       } catch (err) {
         setError(
           `Failed to verify unique codes: ${err instanceof Error ? err.message : 'unknown error'}`
@@ -296,7 +263,7 @@ export function BuatLabelPage() {
       setQueue(freshQueue)
 
       try {
-        await createPrintLabels({ stationCode, items: freshQueue })
+        await createPrintLabels({ stationCode: activeCompCode, items: freshQueue })
       } catch (err) {
         setError(
           `Label printed, but failed to save: ${err instanceof Error ? err.message : 'unknown error'}`
@@ -304,7 +271,7 @@ export function BuatLabelPage() {
       }
 
       const started = await print({
-        locatorCode: stationCode,
+        locatorCode: activeCompCode,
         headerLabel: 'STATION',
         labelSize: '80-roll',
         items: freshQueue.map((row) => ({
@@ -373,6 +340,16 @@ export function BuatLabelPage() {
             </div>
           )}
 
+          {!compCode && (
+            <div className="flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs font-semibold text-amber-900">
+              <span className="material-symbols-outlined text-base">warning</span>
+              <span>
+                Comp Code belum diatur untuk akun ini. Minta super-admin mengisi Comp Code di Manage
+                Users.
+              </span>
+            </div>
+          )}
+
           <div className="flex flex-col gap-1">
             <span className="text-[11px] font-semibold text-slate-500">Part (Parts Master)</span>
             <SearchableSelect
@@ -383,27 +360,6 @@ export function BuatLabelPage() {
               searchPlaceholder="Search part or description..."
               emptyLabel={parts.length === 0 ? 'No parts available' : 'No matching parts'}
             />
-          </div>
-
-          <div className="grid grid-cols-2 gap-2 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs">
-            <div>
-              <span className="text-slate-500">Color:</span>{' '}
-              <strong>{selected?.color ?? '—'}</strong>
-            </div>
-            <div>
-              <span className="text-slate-500">Packing:</span>{' '}
-              <strong>{selected?.packing ?? '—'}</strong>
-            </div>
-            <div>
-              <span className="text-slate-500">From-To:</span>{' '}
-              <strong>
-                {selected?.from_loc ?? 'PRINTEC'} → {selected?.to_loc ?? 'MATTEL'}
-              </strong>
-            </div>
-            <div>
-              <span className="text-slate-500">Include:</span>{' '}
-              <strong>{selected?.include ? 'Yes' : 'No'}</strong>
-            </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
@@ -426,15 +382,6 @@ export function BuatLabelPage() {
                 value={copies}
                 onChange={(event) => setCopies(event.target.value)}
                 className="rounded-md border border-slate-300 px-3 py-2 font-mono text-sm focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] font-semibold text-slate-500">Station Code (6 chars)</span>
-              <input
-                value={stationCode}
-                maxLength={6}
-                onChange={(event) => handleStationChange(event.target.value)}
-                className="rounded-md border border-slate-300 px-3 py-2 font-mono text-xs uppercase focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
               />
             </label>
             {selected?.needs_md && (
@@ -485,10 +432,12 @@ export function BuatLabelPage() {
           {mode === 'RE' && (
             <div className="flex flex-col gap-1 rounded-md border border-amber-200 bg-amber-50 px-3 py-2">
               <span className="text-[11px] font-semibold text-amber-900">
-                Canonical Reprint (1 Part Number = 1 QR Code)
+                Recreate / Replacement Label (RE)
               </span>
               <p className="text-xs text-amber-900">
-                RE reprints the existing canonical QR label for the selected Part Number and records an RE log entry.
+                RE creates a new label with a new QR and unique code, just like Normal, and records
+                an RE log entry. Replacing or deleting the old label is done manually outside this
+                print system.
               </p>
             </div>
           )}
@@ -501,24 +450,20 @@ export function BuatLabelPage() {
             <span className="material-symbols-outlined text-base">add</span>
             Add to List
           </button>
-        </section>
+          </section>
 
-          <section className="flex shrink-0 flex-col gap-4 rounded-md border border-slate-300 bg-white p-5">
-          <div className="flex items-center justify-between gap-3 border-b border-slate-200 pb-3">
-            <h3 className="text-base font-semibold">Live Label Preview</h3>
-            <span className="rounded border border-slate-300 bg-slate-50 px-2.5 py-1 font-mono text-[11px] text-[#1E3A8A]">
-              {previewRow.payload}
-            </span>
-          </div>
-          <div className="flex justify-center overflow-x-auto py-3">
-            <div className="shrink-0">
-              <PrintableThermalLabel label={toLabelForPrint(previewRow)} />
+          <section className="flex shrink-0 flex-col gap-3 rounded-md border border-slate-300 bg-white p-5">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-base font-semibold">Data Preview</h3>
+              <span className="rounded bg-slate-100 px-2 py-0.5 text-[10px] font-bold uppercase text-slate-500">
+                Scan Result
+              </span>
             </div>
-          </div>
-          <p className="text-xs text-slate-500">
-            Station {stationCode} • Mode {mode} • {queue.length} labels in list • Label width
-            80 mm (auto-cut)
-          </p>
+            <div className="min-h-12 rounded-md border border-slate-200 bg-slate-50 px-3 py-3">
+              <p className="break-all font-mono text-sm text-slate-800">
+                {previewPayload || 'Belum ada data'}
+              </p>
+            </div>
           </section>
         </div>
 
