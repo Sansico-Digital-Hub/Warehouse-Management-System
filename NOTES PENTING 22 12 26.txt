@@ -38,3 +38,7 @@ Alert MD/Non-MD & Halaman Inspection
 - PivotPage memakai getPivotAlertLevel untuk baris utama dan getItemAlertLevelFromMd untuk baris hasil expand.
 - MD List diubah menjadi Inspection (/admin/inspection, redirect dari /admin/md), label navigasi diupdate di AdminLayout & ProfileDrawer.
 - Inspection memakai getInventoryListing({ scope: 'full' }) dengan tampilan tabel minimalis tanpa card/badge/placeholder/tab All, 1 tombol toggle MD dan Non MD, background merah untuk isi data, serta fitur THROW yang langsung memanggil bulkMarkItemsThrow (mempengaruhi Inventory/Pivot/Log; item kuning tidak ditampilkan).
+
+
+
+Error Endpoint tidak ditemukan
