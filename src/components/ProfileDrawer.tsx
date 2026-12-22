@@ -8,21 +8,13 @@ import {
 } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
+import { adminHomePath } from '../lib/auth'
 import { PrintecLogo } from './PrintecLogo'
 
 interface DrawerContextValue {
   openDrawer: () => void
   closeDrawer: () => void
 }
-
-const ADMIN_DRAWER_ITEMS = [
-  { to: '/admin', label: 'Admin Database', icon: 'admin_panel_settings', end: true },
-  { to: '/admin/inventory', label: 'Inventory', icon: 'inventory_2', end: false },
-  { to: '/admin/log', label: 'Log', icon: 'receipt_long', end: false },
-  { to: '/admin/labels', label: 'Create Labels', icon: 'qr_code_2', end: false },
-  { to: '/admin/md', label: 'MD List', icon: 'event_busy', end: false },
-  { to: '/admin/users', label: 'Manage Users', icon: 'group', end: false },
-]
 
 const DrawerContext = createContext<DrawerContextValue>({
   openDrawer: () => {},
@@ -68,6 +60,22 @@ export function ProfileDrawerProvider({ children }: { children: ReactNode }) {
     closeDrawer()
     navigate(path)
   }
+
+  const adminDrawerItems = [
+    {
+      to: adminHomePath(user),
+      label: user?.isSuperAdmin ? 'Monitoring Page' : 'Pivot',
+      icon: user?.isSuperAdmin ? 'monitoring' : 'pivot_table_chart',
+      end: true,
+    },
+    { to: '/admin/inventory', label: 'Inventory', icon: 'inventory_2', end: false },
+    { to: '/admin/log', label: 'Log', icon: 'receipt_long', end: false },
+    { to: '/admin/labels', label: 'Create Labels', icon: 'qr_code_2', end: false },
+    { to: '/admin/md', label: 'MD List', icon: 'event_busy', end: false },
+    ...(user?.isSuperAdmin
+      ? [{ to: '/admin/users', label: 'Manage Users', icon: 'group', end: false }]
+      : []),
+  ]
 
   const handleSignOut = async () => {
     closeDrawer()
@@ -142,7 +150,7 @@ export function ProfileDrawerProvider({ children }: { children: ReactNode }) {
 
               {(user.isAdmin || user.isSuperAdmin) && (
                 <>
-                  {ADMIN_DRAWER_ITEMS.map((item) => {
+                  {adminDrawerItems.map((item) => {
                     const isActive = item.end
                       ? location.pathname === item.to
                       : location.pathname.startsWith(item.to)

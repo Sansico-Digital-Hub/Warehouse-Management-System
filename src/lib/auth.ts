@@ -2,6 +2,20 @@ export function normalizeNik(value: string): string {
   return value.trim().replace(/\s+/g, '')
 }
 
+export interface AdminRoleFlags {
+  isAdmin?: boolean
+  isAdminPc?: boolean
+  isSuperAdmin?: boolean
+}
+
+export function adminHomePath(user: AdminRoleFlags | null | undefined): string {
+  if (!user) return '/'
+  if (user.isSuperAdmin) return '/admin'
+  if (user.isAdmin) return '/admin/pivot'
+  if (user.isAdminPc) return '/admin/labels'
+  return '/'
+}
+
 export function normalizeName(value: string): string {
   return value.trim().replace(/\s+/g, ' ').toLowerCase()
 }

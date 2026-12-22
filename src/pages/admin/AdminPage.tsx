@@ -1,27 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
 import {
   ActivityDonut,
   ActivityTrend,
 } from '../../components/MonitoringCharts'
 import {
-  getAllItems,
-  getItemsByLocator,
   getLocatorSummaries,
   getMonitoringEvents,
-  type Item,
   type LocatorSummary,
   type MonitoringEventRow,
 } from '../../lib/api'
 import { exportToExcel } from '../../lib/exportExcel'
-import { useToday } from '../../hooks/useToday'
-import { useVirtualRows } from '../../hooks/useVirtualRows'
-import {
-  EXPIRED_LABEL,
-  isExpired,
-  isManualItem,
-  type MdItemLike,
-} from '../../lib/md'
 
 type EventType = 'IN' | 'MOVE' | 'OUT' | 'RE' | 'THROW'
 
@@ -45,19 +33,11 @@ const defaultTo = toISODate(new Date())
 const defaultFrom = toISODate(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000))
 
 export function AdminPage() {
-  const [searchParams, setSearchParams] = useSearchParams()
-  const today = useToday()
-
   // Data states
   const [locators, setLocators] = useState<LocatorSummary[]>([])
-  const [allItems, setAllItems] = useState<(Item & { locators: { code: string } | null })[]>([])
-  const [locatorItems, setLocatorItems] = useState<Item[]>([])
   const [monitoringEvents, setMonitoringEvents] = useState<MonitoringEventRow[]>([])
-  const [loadingLocators, setLoadingLocators] = useState(true)
-  const [loadingItems, setLoadingItems] = useState(false)
   const [loadingMonitoring, setLoadingMonitoring] = useState(true)
   const [isExporting, setIsExporting] = useState(false)
-  const [searchQuery] = useState('')
   const [lastSyncTime, setLastSyncTime] = useState<string>('')
   const [rangeFrom, setRangeFrom] = useState(defaultFrom)
   const [rangeTo, setRangeTo] = useState(defaultTo)
@@ -65,14 +45,6 @@ export function AdminPage() {
 
   // UI state
   const [toast, setToast] = useState<{ title: string; desc: string } | null>(null)
-  const [showLocatorFolders, setShowLocatorFolders] = useState(false)
-
-  // Selected locator from URL param
-  const activeLocatorId = searchParams.get('locator') ?? searchParams.get('lokator')
-  const activeLocator = useMemo(
-    () => locators.find((l) => l.id === activeLocatorId) ?? null,
-    [locators, activeLocatorId]
-  )
 
   const showToast = useCallback((title: string, desc: string) => {
     setToast({ title, desc })
@@ -97,21 +69,15 @@ export function AdminPage() {
     setLastSyncTime(`${hh}:${mm} UTC+7`)
   }
 
-  // Load all locators & all items (initial load)
+  // Load all locator summaries (initial load)
   const loadData = useCallback(async () => {
     try {
-      const [locSummary, allItemsData] = await Promise.all([
-        getLocatorSummaries(),
-        getAllItems(),
-      ])
+      const locSummary = await getLocatorSummaries()
       setLocators(locSummary)
-      setAllItems(allItemsData)
       updateSyncTimestamp()
     } catch (err: unknown) {
       console.error('Failed to load data:', err)
       showToast('Failed to Load Data', err instanceof Error ? err.message : 'Database connection error.')
-    } finally {
-      setLoadingLocators(false)
     }
   }, [showToast])
 
@@ -167,74 +133,6 @@ export function AdminPage() {
     }
   }, [loadMonitoring, refreshSummaries])
 
-  // Load items for active locator
-  const loadActiveLocatorItems = useCallback(async () => {
-    if (!activeLocatorId) {
-      setLocatorItems([])
-      return
-    }
-    setLoadingItems(true)
-    try {
-      const rows = await getItemsByLocator(activeLocatorId)
-      setLocatorItems(rows)
-    } catch (err: unknown) {
-      console.error('Failed to load locator items:', err)
-      showToast('Failed to Load Items', err instanceof Error ? err.message : 'Database connection error.')
-    } finally {
-      setLoadingItems(false)
-    }
-  }, [activeLocatorId, showToast])
-
-  useEffect(() => {
-    void loadActiveLocatorItems()
-  }, [loadActiveLocatorItems])
-
-  const checkIsExpired = useCallback(
-    (item: MdItemLike) => isExpired(item, today),
-    [today]
-  )
-  const checkIsManual = useCallback((item: MdItemLike) => isManualItem(item), [])
-
-  const itemsByLocator = useMemo(() => {
-    const map = new Map<string, (Item & { locators: { code: string } | null })[]>()
-    for (const item of allItems) {
-      if (!item.locator_id) continue
-      const bucket = map.get(item.locator_id)
-      if (bucket) bucket.push(item)
-      else map.set(item.locator_id, [item])
-    }
-    return map
-  }, [allItems])
-
-  const filteredLocators = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim()
-    if (!q) return locators
-
-    return locators.filter((loc) => {
-      const matchCode = loc.code.toLowerCase().includes(q)
-      const matchDesc = loc.description ? loc.description.toLowerCase().includes(q) : false
-      if (matchCode || matchDesc) return true
-      const locItems = itemsByLocator.get(loc.id)
-      if (!locItems) return false
-      return locItems.some(
-        (it) =>
-          it.item_name.toLowerCase().includes(q) ||
-          (it.unique_id?.toLowerCase().includes(q) ?? false)
-      )
-    })
-  }, [locators, searchQuery, itemsByLocator])
-
-  const filteredActiveItems = useMemo(() => {
-    const q = searchQuery.toLowerCase().trim()
-    if (!q) return locatorItems
-    return locatorItems.filter(
-      (it) =>
-        it.item_name.toLowerCase().includes(q) ||
-        (it.unique_id?.toLowerCase().includes(q) ?? false) ||
-        (activeLocator?.code && activeLocator.code.toLowerCase().includes(q))
-    )
-  }, [locatorItems, searchQuery, activeLocator])
-
   const statsSummary = useMemo(() => {
     let totalItems = 0
     let totalQty = 0
@@ -254,22 +152,6 @@ export function AdminPage() {
       manualCount,
     }
   }, [locators])
-
-  const getLocatorStats = useCallback(
-    (loc: LocatorSummary) => ({
-      count: loc.item_count,
-      totalQty: loc.total_qty,
-      expiredCount: loc.expired_count,
-      manualCount: loc.manual_count,
-    }),
-    []
-  )
-
-  const itemsVirtual = useVirtualRows({
-    count: filteredActiveItems.length,
-    rowHeight: 52,
-    overscan: 10,
-  })
 
   const filteredEvents = useMemo(() => {
     if (shiftFilter === 'all') return monitoringEvents
@@ -330,33 +212,13 @@ export function AdminPage() {
     return num.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
   }
 
-  const formatTime = (isoString: string) => {
-    try {
-      const d = new Date(isoString)
-      const hh = String(d.getHours()).padStart(2, '0')
-      const mm = String(d.getMinutes()).padStart(2, '0')
-      return `${hh}:${mm} UTC+7`
-    } catch {
-      return '-'
-    }
-  }
-
-  const handleSelectLocator = (id: string | null) => {
-    if (id) {
-      setSearchParams({ locator: id })
-    } else {
-      setSearchParams({})
-      setShowLocatorFolders(true)
-    }
-  }
-
   const handleExportExcel = async () => {
     setIsExporting(true)
     try {
       await exportToExcel()
       showToast(
         'Excel Downloaded',
-        `Successfully exported ${locators.length} locators and ${allItems.length} items.`
+        `Successfully exported ${locators.length} locators and ${statsSummary.totalItems} items.`
       )
     } catch (err: unknown) {
       showToast('Excel Export Failed', err instanceof Error ? err.message : 'Failed to prepare Excel data.')
@@ -590,447 +452,6 @@ export function AdminPage() {
           </div>
         </section>
 
-        {/* ─── Locator data ──────────────────────────────────────── */}
-        {!activeLocatorId && (
-          <section id="locator-grid-section" aria-label="Locator Folder Grid" className="flex flex-col gap-4">
-            <button
-              type="button"
-              onClick={() => setShowLocatorFolders((prev) => !prev)}
-              aria-expanded={showLocatorFolders}
-              aria-controls="locator-folder-grid"
-              className="flex w-full items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-5 py-4 text-left shadow-xs transition hover:border-blue-400 hover:shadow-sm"
-            >
-              <div className="flex items-center gap-2.5">
-                <span className="material-symbols-outlined text-xl text-[#1E3A8A]">
-                  {showLocatorFolders ? 'folder_open' : 'folder'}
-                </span>
-                <h3 className="font-bold text-base text-slate-900">All Locator Folders</h3>
-                <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-xs font-semibold font-mono">
-                  {filteredLocators.length} locators
-                </span>
-              </div>
-              <div className="flex items-center gap-3">
-                <p className="hidden text-xs text-slate-500 font-medium sm:block">
-                  {showLocatorFolders
-                    ? 'Click any locator card to view item details'
-                    : 'Open to browse locator folders'}
-                </p>
-                <span className="material-symbols-outlined text-xl text-slate-400">
-                  {showLocatorFolders ? 'expand_less' : 'expand_more'}
-                </span>
-              </div>
-            </button>
-
-            {showLocatorFolders && (
-              <div id="locator-folder-grid" className="flex flex-col gap-4">
-                {loadingLocators ? (
-              <div className="py-20 text-center">
-                <div className="inline-block h-8 w-8 animate-spin rounded-full border-4 border-solid border-blue-600 border-r-transparent"></div>
-                <p className="text-sm text-slate-500 mt-2 font-medium">Loading locators...</p>
-              </div>
-            ) : filteredLocators.length === 0 ? (
-              <div className="bg-white border border-slate-200 rounded-2xl p-12 text-center shadow-xs">
-                <span className="material-symbols-outlined text-4xl text-slate-400 mb-2">folder_off</span>
-                <p className="font-bold text-base text-slate-900">No locators found</p>
-                <p className="text-sm text-slate-500 mt-1">
-                  Try changing your search keywords or check the database.
-                </p>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 items-stretch">
-                {filteredLocators.map((loc) => {
-                  const stats = getLocatorStats(loc)
-                  const isFull = loc.available_capacity <= 0
-                  return (
-                    <article
-                      key={loc.id}
-                      onClick={() => handleSelectLocator(loc.id)}
-                      className={`rounded-2xl p-5 hover:border-blue-500 hover:shadow-md transition-all cursor-pointer flex flex-col justify-between gap-4 group ${
-                        stats.expiredCount > 0
-                          ? 'bg-red-50 border border-red-300'
-                          : 'bg-white border border-slate-200'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="flex items-start gap-3 min-w-0">
-                          <div className="w-12 h-12 rounded-xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center shrink-0 group-hover:bg-[#1E3A8A] group-hover:text-white transition-colors">
-                            <span className="material-symbols-outlined text-2xl">folder</span>
-                          </div>
-                          <div className="min-w-0">
-                            <h4 className="font-mono font-bold text-base text-[#1E3A8A] truncate">
-                              {loc.code}
-                            </h4>
-                            <p className="text-xs text-slate-500 mt-0.5 truncate font-medium">
-                              {loc.description || 'Standard Component Rack'}
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {stats.expiredCount > 0 ? (
-                          <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 font-semibold text-xs flex items-center gap-1">
-                            <span className="material-symbols-outlined text-sm">close</span>
-                            {stats.expiredCount} MD
-                          </span>
-                        ) : (
-                          <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-xs flex items-center gap-1">
-                            <span className="material-symbols-outlined text-sm">check_circle</span>
-                            Safe
-                          </span>
-                        )}
-                        {stats.manualCount > 0 && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 font-semibold text-xs flex items-center gap-1">
-                            <span className="material-symbols-outlined text-sm">edit_note</span>
-                            {stats.manualCount} manual
-                          </span>
-                        )}
-                        <span
-                          className={`px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold ${
-                            isFull
-                              ? 'bg-red-100 text-red-700 border border-red-200'
-                              : 'bg-slate-100 text-slate-700'
-                          }`}
-                        >
-                          {formatNumber(loc.used_capacity)} / {formatNumber(loc.max_capacity)}
-                        </span>
-                        {isFull && (
-                          <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-bold text-[10px] uppercase">
-                            Full
-                          </span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 pt-3 border-t border-slate-100">
-                        <div className="flex items-center gap-2">
-                          <span className="px-2.5 py-0.5 rounded-full bg-blue-50 text-blue-800 font-semibold text-xs font-mono">
-                            {stats.count} items
-                          </span>
-                          <span className="font-mono text-xs text-slate-600 font-semibold">
-                            {formatNumber(stats.totalQty)} pcs
-                          </span>
-                        </div>
-                        <span className="text-xs font-bold text-[#1E3A8A] flex items-center gap-0.5 group-hover:translate-x-0.5 transition-transform">
-                          Open
-                          <span className="material-symbols-outlined text-base">chevron_right</span>
-                        </span>
-                      </div>
-                    </article>
-                  )
-                })}
-              </div>
-                )}
-              </div>
-            )}
-          </section>
-        )}
-
-        {activeLocatorId && activeLocator && (
-          <section id="split-detail-section" aria-label="Locator and Item Details" className="grid grid-cols-12 gap-6 items-start">
-            <div className="col-span-12 lg:col-span-4 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col shadow-xs">
-              <div className="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between gap-2 bg-slate-50/50">
-                <div className="flex items-center gap-2">
-                  <h3 className="font-bold text-sm text-slate-900">Locator List</h3>
-                  <span className="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 text-xs font-mono font-semibold">
-                    {locators.length}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => handleSelectLocator(null)}
-                  className="text-xs font-bold text-[#1E3A8A] hover:underline flex items-center gap-1"
-                >
-                  <span className="material-symbols-outlined text-sm">grid_view</span>
-                  <span>Grid View</span>
-                </button>
-              </div>
-
-              <div className="divide-y divide-slate-100 max-h-[700px] overflow-y-auto">
-                {filteredLocators.map((loc) => {
-                  const stats = getLocatorStats(loc)
-                  const isActive = activeLocatorId === loc.id
-                  const isFull = loc.available_capacity <= 0
-                  return (
-                    <div
-                      key={loc.id}
-                      onClick={() => handleSelectLocator(loc.id)}
-                      className={`p-4 flex items-start justify-between gap-3 transition-colors cursor-pointer ${
-                        isActive
-                          ? 'bg-[#1E3A8A] text-white shadow-xs'
-                          : 'hover:bg-slate-50 text-slate-900'
-                      }`}
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <div
-                          className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
-                            isActive
-                              ? 'bg-white/20 text-white'
-                              : 'bg-slate-100 text-slate-600'
-                          }`}
-                        >
-                          <span className="material-symbols-outlined text-xl">
-                            {isActive ? 'folder_open' : 'folder'}
-                          </span>
-                        </div>
-                        <div className="min-w-0">
-                          <span className="font-mono font-bold text-sm block truncate">
-                            {loc.code}
-                          </span>
-                          <p
-                            className={`text-xs truncate font-medium mt-0.5 ${
-                              isActive ? 'text-blue-100' : 'text-slate-500'
-                            }`}
-                          >
-                            {loc.description || 'Standard Component Rack'}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-1.5 mt-2">
-                            <span
-                              className={`px-2 py-0.5 rounded-full text-[11px] font-mono font-semibold ${
-                                isActive ? 'bg-white/25 text-white' : 'bg-blue-50 text-blue-800'
-                              }`}
-                            >
-                              {stats.count} items
-                            </span>
-                            <span
-                              className={`font-mono text-[11px] font-semibold ${
-                                isActive ? 'text-blue-100' : 'text-slate-500'
-                              }`}
-                            >
-                              {formatNumber(loc.used_capacity)} / {formatNumber(loc.max_capacity)}
-                            </span>
-                            {isFull && (
-                              <span
-                                className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                                  isActive ? 'bg-red-500 text-white' : 'bg-red-600 text-white'
-                                }`}
-                              >
-                                Full
-                              </span>
-                            )}
-                            {stats.expiredCount > 0 ? (
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-0.5 ${
-                                  isActive ? 'bg-red-500 text-white' : 'bg-red-100 text-red-700'
-                                }`}
-                              >
-                                <span className="material-symbols-outlined text-xs">close</span>
-                                {stats.expiredCount} MD
-                              </span>
-                            ) : (
-                              <span
-                                className={`px-2 py-0.5 rounded-full text-[11px] font-semibold inline-flex items-center gap-0.5 ${
-                                  isActive ? 'bg-emerald-500/30 text-white' : 'bg-emerald-100 text-emerald-800'
-                                }`}
-                              >
-                                <span className="material-symbols-outlined text-xs">check_circle</span>
-                                Safe
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div className="col-span-12 lg:col-span-8 bg-white border border-slate-200 rounded-2xl overflow-hidden flex flex-col shadow-xs">
-              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-4 bg-slate-50/30 flex-wrap">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center shrink-0">
-                    <span className="material-symbols-outlined text-2xl">folder_open</span>
-                  </div>
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="font-mono font-bold text-lg text-[#1E3A8A] truncate">
-                        {activeLocator.code}
-                      </h3>
-                      <span className="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 font-mono text-xs font-semibold">
-                        {filteredActiveItems.length} items
-                      </span>
-                      <span
-                        className={`px-2.5 py-0.5 rounded-full font-mono text-xs font-semibold ${
-                          activeLocator.available_capacity <= 0
-                            ? 'bg-red-100 text-red-700 border border-red-200'
-                            : 'bg-slate-100 text-slate-700'
-                        }`}
-                      >
-                        Capacity: {formatNumber(activeLocator.used_capacity)} /{' '}
-                        {formatNumber(activeLocator.max_capacity)}
-                      </span>
-                      {activeLocator.available_capacity <= 0 && (
-                        <span className="px-2 py-0.5 rounded-full bg-red-600 text-white font-bold text-[10px] uppercase">
-                          Full
-                        </span>
-                      )}
-                      {filteredActiveItems.filter(checkIsExpired).length > 0 ? (
-                        <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 font-semibold text-xs inline-flex items-center gap-1">
-                          <span className="material-symbols-outlined text-sm">close</span>
-                          {filteredActiveItems.filter(checkIsExpired).length} MD
-                        </span>
-                      ) : (
-                        <span className="px-2.5 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-semibold text-xs inline-flex items-center gap-1">
-                          <span className="material-symbols-outlined text-sm">check_circle</span>
-                          Safe
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-500 truncate font-medium mt-0.5">
-                      Showing all items in locator folder {activeLocator.code}
-                    </p>
-                  </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => handleSelectLocator(null)}
-                  aria-label="Close item panel"
-                  className="w-9 h-9 rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-100 flex items-center justify-center transition"
-                >
-                  <span className="material-symbols-outlined text-lg">close</span>
-                </button>
-              </div>
-
-              <div
-                ref={itemsVirtual.containerRef}
-                onScroll={itemsVirtual.onScroll}
-                className="overflow-auto max-h-[640px]"
-              >
-                <table className="w-full table-fixed text-left border-collapse">
-                  <thead className="sticky top-0 z-10 bg-white">
-                    <tr className="bg-slate-50/80 border-b border-slate-200/80">
-                      <th className="py-3 pl-5 pr-3 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                        Locator
-                      </th>
-                      <th className="py-3 px-3 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                        Item Name
-                      </th>
-                      <th className="py-3 px-3 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                        Unique ID
-                      </th>
-                      <th className="py-3 px-3 text-xs font-bold text-slate-500 uppercase tracking-wider text-right">
-                        Quantity
-                      </th>
-                      <th className="py-3 pl-3 pr-5 text-xs font-bold text-slate-500 uppercase tracking-wider">
-                        Scan Time
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100">
-                    {loadingItems ? (
-                      <tr>
-                        <td colSpan={5} className="py-14 text-center">
-                          <div className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-solid border-blue-600 border-r-transparent"></div>
-                          <p className="text-xs text-slate-500 mt-2 font-medium">Loading items...</p>
-                        </td>
-                      </tr>
-                    ) : filteredActiveItems.length === 0 ? (
-                      <tr>
-                        <td colSpan={5} className="py-14 text-center">
-                          <span className="material-symbols-outlined text-4xl text-slate-300 mb-2">
-                            inventory_2
-                          </span>
-                          <p className="font-bold text-sm text-slate-900">No items found</p>
-                          <p className="text-xs text-slate-500 mt-1">
-                            No items in this locator yet or no matching results.
-                          </p>
-                        </td>
-                      </tr>
-                    ) : (
-                      <>
-                        {itemsVirtual.padTop > 0 && (
-                          <tr aria-hidden="true" style={{ height: itemsVirtual.padTop, borderTopWidth: 0 }}>
-                            <td colSpan={5} style={{ padding: 0 }} />
-                          </tr>
-                        )}
-                        {filteredActiveItems.slice(itemsVirtual.start, itemsVirtual.end).map((item) => {
-                          const itemExpired = checkIsExpired(item)
-                          const isManual = checkIsManual(item)
-
-                          return (
-                            <tr
-                              key={item.id}
-                              className={`transition-colors ${
-                                itemExpired ? 'bg-red-50 hover:bg-red-100/70' : 'hover:bg-slate-50/70'
-                              }`}
-                            >
-                              <td className="py-3.5 pl-5 pr-3 whitespace-nowrap">
-                                <span className="px-2.5 py-0.5 rounded-md bg-slate-100 border border-slate-200 font-mono text-xs font-bold text-[#1E3A8A]">
-                                  {activeLocator.code}
-                                </span>
-                              </td>
-
-                              <td className="py-3.5 px-3 whitespace-nowrap">
-                                <div className="flex items-center gap-2">
-                                  <span
-                                    className={`font-bold text-sm ${
-                                      itemExpired ? 'text-red-800' : 'text-slate-900'
-                                    }`}
-                                  >
-                                    {item.item_name}
-                                  </span>
-                                  {itemExpired && (
-                                    <span className="px-2 py-0.5 rounded-full bg-red-100 text-red-700 border border-red-200 font-bold text-[10px] tracking-wide">
-                                      {EXPIRED_LABEL}
-                                    </span>
-                                  )}
-                                  {isManual && (
-                                    <span className="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold text-[10px]">
-                                      Manual
-                                    </span>
-                                  )}
-                                </div>
-                              </td>
-
-                              <td className="py-3.5 px-3 font-mono text-xs text-slate-600 whitespace-nowrap">
-                                {item.unique_id ?? '-'}
-                              </td>
-
-                              <td className="py-3.5 px-3 text-right whitespace-nowrap">
-                                <span
-                                  className={`px-2.5 py-0.5 rounded-full font-mono text-xs font-bold ${
-                                    itemExpired
-                                      ? 'bg-red-100 text-red-800 border border-red-300'
-                                      : 'bg-blue-100 text-blue-800'
-                                  }`}
-                                >
-                                  {formatNumber(item.qty)} pcs
-                                </span>
-                              </td>
-
-                              <td className="py-3.5 pl-3 pr-5 text-xs text-slate-500 font-mono whitespace-nowrap">
-                                {formatTime(item.created_at)}
-                              </td>
-                            </tr>
-                          )
-                        })}
-                        {itemsVirtual.padBottom > 0 && (
-                          <tr aria-hidden="true" style={{ height: itemsVirtual.padBottom, borderTopWidth: 0 }}>
-                            <td colSpan={5} style={{ padding: 0 }} />
-                          </tr>
-                        )}
-                      </>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-
-              <div className="px-5 py-3.5 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs">
-                <span className="text-slate-500 font-medium">
-                  Showing {filteredActiveItems.length} items
-                </span>
-                <span className="font-mono font-bold text-[#1E3A8A]">
-                  Total:{' '}
-                  {formatNumber(
-                    filteredActiveItems.reduce((sum, it) => sum + (it.qty || 0), 0)
-                  )}{' '}
-                  pcs
-                </span>
-              </div>
-            </div>
-          </section>
-        )}
       </main>
     </>
   )

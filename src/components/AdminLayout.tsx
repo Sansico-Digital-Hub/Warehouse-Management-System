@@ -14,15 +14,6 @@ type AdminNavItem = {
 
 const ADMIN_NAV_ITEMS: AdminNavItem[] = [
   {
-    to: '/admin',
-    label: 'Monitoring Page',
-    icon: 'monitoring',
-    end: true,
-    iconClass: 'text-blue-700',
-    activeClass: 'bg-blue-100 text-blue-800',
-    hoverClass: 'hover:bg-blue-50 hover:text-blue-800',
-  },
-  {
     to: '/admin/pivot',
     label: 'Pivot',
     icon: 'pivot_table_chart',

@@ -108,11 +108,12 @@ const inventoryListingQuery = z.object({
   filter_part: z.string().optional(),
   filter_description: z.string().optional(),
   filter_qty: z.string().optional(),
+  filter_md: z.string().optional(),
   filter_time: z.string().optional(),
 })
 
 const inventoryFacetQuery = z.object({
-  column: z.enum(['locator', 'part', 'description', 'qty', 'time']),
+  column: z.enum(['locator', 'part', 'description', 'qty', 'md', 'time']),
 })
 
 const inventoryPivotQuery = z.object({
@@ -122,6 +123,12 @@ const inventoryPivotQuery = z.object({
 
 const inventoryPivotLocatorQuery = z.object({
   locator: z.string().trim().min(1),
+})
+
+const inventoryPivotItemsQuery = z.object({
+  part: z.string().trim().min(1),
+  locator: z.string().trim().min(1),
+  exact: z.enum(['true', 'false']).optional(),
 })
 
 const inventoryPivotSuggestionsQuery = z.object({
@@ -188,6 +195,11 @@ function timeDisplaySql(timeExpr: string): string {
   return `(to_char(${local}, 'HH12:MI:SS AM | DD-') || (${month}) || to_char(${local}, '-YY'))`
 }
 
+function itemMdSql(alias = 'i'): string {
+  const tag = `substring(trim(${alias}.item_name) from '(?:^|\\s)((0[1-9]|1[0-2])\\d{2})$')`
+  return `coalesce(nullif(${tag}, ''), case when ${alias}.md_date is not null then to_char(${alias}.md_date, 'MMYY') end, '')`
+}
+
 const inventoryTimeExpr = 'coalesce(fi.occurred_at, i.created_at)'
 const inventoryBaseCte = `
   with active_uniques as (
@@ -217,6 +229,7 @@ const inventoryBaseCte = `
       i.keterangan,
       i.unique_id as unique_code,
       i.md_date,
+      ${itemMdSql()} as md,
       i.is_manual,
       ${inventoryTimeExpr} as created_at,
       ${timeDisplaySql(inventoryTimeExpr)} as time_text
@@ -233,14 +246,14 @@ const inventoryFilterColumns: Record<string, string> = {
   part: "coalesce(part, '')",
   description: "coalesce(description, '')",
   qty: 'qty::text',
+  md: "coalesce(md, '')",
   time: "coalesce(time_text, '')",
 }
 
 const logTimeExpr = `(case when upper(trim(coalesce(i.keterangan, ''))) = 'THROW' then i.updated_at else i.created_at end)`
 
 function logMdSql(): string {
-  const tag = `substring(trim(i.item_name) from '(?:^|\\s)((0[1-9]|1[0-2])\\d{2})$')`
-  return `coalesce(nullif(${tag}, ''), case when i.md_date is not null then to_char(i.md_date, 'MMYY') end, '')`
+  return itemMdSql('i')
 }
 
 function logMdBaseSql(): string {
@@ -695,6 +708,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
       ['part', query.filter_part],
       ['description', query.filter_description],
       ['qty', query.filter_qty],
+      ['md', query.filter_md],
       ['time', query.filter_time],
     ]
     for (const [key, raw] of filterEntries) {
@@ -746,6 +760,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
            keterangan,
            unique_code,
            md_date,
+           md,
            is_manual,
            created_at
          from listing
@@ -808,6 +823,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
              i.item_name,
              i.qty,
              i.unique_id,
+             i.md_date,
              i.created_at
            from public.items i
            where i.deleted_at is null
@@ -833,6 +849,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
          select
            coalesce(l.code, '-') as locator,
            sum(mi.qty)::int as qty,
+           coalesce(string_agg(distinct nullif(${itemMdSql('mi')}, ''), ', '), '') as md,
            min(coalesce(fi.occurred_at, mi.created_at)) as first_in_at
          from matched_items mi
          left join public.locators l on l.id = mi.locator_id
@@ -857,6 +874,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
              i.item_name,
              i.qty,
              i.unique_id,
+             i.md_date,
              i.created_at
            from public.items i
            join public.locators l on l.id = i.locator_id
@@ -883,12 +901,71 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
          select
            mi.item_name as part,
            sum(mi.qty)::int as qty,
+           coalesce(string_agg(distinct nullif(${itemMdSql('mi')}, ''), ', '), '') as md,
            min(coalesce(fi.occurred_at, mi.created_at)) as first_in_at
          from matched_items mi
          left join first_in fi on fi.unique_code = upper(trim(mi.unique_id))
          group by mi.item_name
          order by min(coalesce(fi.occurred_at, mi.created_at)) asc, mi.item_name asc`,
         [needle]
+      )
+    )
+    return rows
+  })
+
+  app.get('/api/inventory/pivot-items', { preHandler: requireOperational }, async (request) => {
+    const query = inventoryPivotItemsQuery.parse(request.query)
+    const user = authUser(request)
+    const needle = query.part.toLowerCase()
+    const locator = query.locator.toLowerCase()
+    const matchExpr =
+      query.exact === 'true'
+        ? 'lower(trim(i.item_name)) = $1'
+        : 'strpos(lower(i.item_name), $1) > 0'
+
+    const { rows } = await withUser(user.id, (client) =>
+      client.query(
+        `with matched_items as (
+           select
+             i.id,
+             i.item_name,
+             i.qty,
+             i.unique_id,
+             i.md_date,
+             i.created_at
+           from public.items i
+           join public.locators l on l.id = i.locator_id
+           where i.deleted_at is null
+             and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+             and i.qty > 0
+             and lower(trim(l.code)) = $2
+             and ${matchExpr}
+         ),
+         matched_uniques as (
+           select distinct upper(trim(mi.unique_id)) as unique_code
+           from matched_items mi
+           where nullif(trim(coalesce(mi.unique_id, '')), '') is not null
+         ),
+         first_in as (
+           select
+             upper(trim(coalesce(le.payload ->> 'unique_code', ''))) as unique_code,
+             min(le.occurred_at) as occurred_at
+           from public.log_entry le
+           join matched_uniques mu
+             on mu.unique_code = upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+           where le.event_type = 'IN'
+           group by upper(trim(coalesce(le.payload ->> 'unique_code', '')))
+         )
+         select
+           mi.id,
+           mi.item_name as part,
+           mi.qty::int as qty,
+           ${itemMdSql('mi')} as md,
+           coalesce(fi.occurred_at, mi.created_at) as first_in_at
+         from matched_items mi
+         left join first_in fi on fi.unique_code = upper(trim(mi.unique_id))
+         order by coalesce(fi.occurred_at, mi.created_at) asc, mi.item_name asc`,
+        [needle, locator]
       )
     )
     return rows

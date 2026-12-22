@@ -1,0 +1,32 @@
+Tambahan kolom MD di Inventory
+FIFO untuk List MD
+Taro tanggal di QR label (consider dulu)
+Fitur tambahan log untuk ganti MD (item OL) (sudah ada yang namanya RE)
+Monitoring page cuma untuk superadmin
+locator folder hapus aja
+tambahan data table buat log (interactive) (toggle)
+
+
+label periview bisa ditutup
+Unique = CompName & (Val(Format(Now, "yymmddhhmmss")) + Val(Format(Timer - Int(Timer), "#0.00"))) * 100
+
+Migrasi data Trx_current
+reach ke 6 bulan terakhir aja
+
+
+
+
+Buka Inventory page, tambahkan colom MD yang berisi data MD yang ada, kolom tersebut ada di antara QTY dan Time, MD ini adalah Manufacturew date, hak yang sudah dimplementasikan di project ini, hapus kata "OUT and THROW are not shown or counted in Inventory.", hapus tombol show recent dan show full di bawah, buat tombol show recent show full heightnya sama dengan card total item.
+Buka Pivot Item Recomendation page, ganti kata "Pivot Item Recomendation" dengan kata "Pivot Recomendation", buat kolom MD di antara QUANTITY dan WAKTU MASUK, ganti kata WATKU MASUK dengan TIME, MD disini karena ada di dlama lokator maka bsia untuk masuikan lebih dari 1 MD di dalam collom tersebut jika item di dalam lokator tersebut punya lebih dari 1 jenis MD. 
+Hapus kata "FIFO #1" tapi ganti backgropung warna pada row data tersebut dengan warna merah jika sudah lebih dari 3 bulan dari item tersebut masuk di dlama lokator tersebut, bukan wkatu masuk lokatornya, namun waktu dimana item dalam lokator tersebut masuk, kuning jika masih 2 bulan dari waktu masuk dan sisanya dibuat putih seperti biasa.
+Saat lokator tersebut di click, maka akan dropdown item terpilih tersebut didalam lokator tersebut yang isinya adalah PART NUMBER QUANTITY MD TIME namun penulisannya seperti dibuat punya "    " (tab space) agar memebedakan mana yang lokator mana yang item.
+
+
+hapus konsep tampilakn last 2 weeks dan show full di log page karena hal ini sudah punya konsep "this week" "last week" dan time range. Tambahannya buat interactive collom (toggle) jadi user bisa memilih daata aapa aja yang mau ditampilkan, tujuannya agar table yang ada disni tidak terlalu banyak data yang di load saat awal awal dan kemungkinan tidak benar benrar dibutuhkan oleh user, contohnya unique atau hal hal lain yang tidak benar benar harus dilihat saat itu juga 
+
+
+Buka bagian inventory, untuk item item yang waktu masuknya sudha melewati 3 bulan dari sekrang maka akan dibuat backgorund merah, width untuk descrioption juga terllau lebar disini, buat jangan selebar itu, buat juga konsep interactive collom (toggle) untuk table di page ini,|
+
+Hapus List Lokator di monitoring page dan buat monitoring page hanya bisa diakses oleh superadmin role, jadi admin biasa atau tampilan utamanya adalah pivot page dan untuk admin pc tampilan utamanay adalah create label (admin pc tidak butuh pivot). hal ini mempengaruhi behaviour di MD list, 
+di dalam sini sekrang isinya adalah, semua list item dengan MD namun hanya yang expiried, tidak perlu link kemana mana, karena pada dasarnya oage ini hanyalah untuk emnyimpan warning dari item item yang sudah expiried,
+

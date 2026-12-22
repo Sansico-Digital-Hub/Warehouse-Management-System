@@ -104,7 +104,7 @@ export default function App() {
               <Route
                 path="/admin"
                 element={
-                  <ProtectedRoute adminOnly>
+                  <ProtectedRoute superAdminOnly>
                     <AdminPage />
                   </ProtectedRoute>
                 }

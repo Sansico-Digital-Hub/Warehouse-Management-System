@@ -1,6 +1,7 @@
 import React from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../contexts/AuthContext'
+import { adminHomePath } from '../lib/auth'
 import { PendingApprovalPage } from '../pages/auth/PendingApprovalPage'
 
 interface Props {
@@ -44,7 +45,7 @@ export function ProtectedRoute({
   }
 
   const isSuperAdmin = user.isSuperAdmin
-  const adminHome = isSuperAdmin || user.isAdmin ? '/admin' : '/admin/labels'
+  const adminHome = adminHomePath(user)
 
   if (requireAdminArea && !user.isAdmin && !user.isSuperAdmin && !user.isAdminPc) {
     return <Navigate to="/" replace />
@@ -55,7 +56,7 @@ export function ProtectedRoute({
   }
 
   if (superAdminOnly && !isSuperAdmin) {
-    return <Navigate to={user.isAdminPc ? '/admin/labels' : user.isAdmin ? '/admin' : '/'} replace />
+    return <Navigate to={adminHomePath(user)} replace />
   }
 
   if (adminOnly && user.isAdminPc) {

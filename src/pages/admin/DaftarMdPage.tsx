@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import { getAllItems, type Item } from '../../lib/api'
 import { useToday } from '../../hooks/useToday'
 import {
@@ -13,7 +12,6 @@ import {
 import { useVirtualRows } from '../../hooks/useVirtualRows'
 
 export function DaftarMdPage() {
-  const navigate = useNavigate()
   const today = useToday()
   const [allItems, setAllItems] = useState<(Item & { locators: { code: string } | null })[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -43,7 +41,6 @@ export function DaftarMdPage() {
       .filter((it) => isExpired(it, today))
       .map((it) => ({
         id: it.id,
-        locatorId: it.locator_id,
         item_name: it.item_name,
         unique_id: it.unique_id,
         qty: it.qty,
@@ -173,8 +170,7 @@ export function DaftarMdPage() {
               {expiredItems.slice(virtual.start, virtual.end).map((it) => (
                 <div
                   key={it.id}
-                  onClick={() => navigate(`/admin?locator=${it.locatorId}`)}
-                  className="px-5 py-3.5 flex items-center justify-between gap-4 hover:bg-red-50/70 cursor-pointer transition-colors"
+                  className="px-5 py-3.5 flex items-center justify-between gap-4"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
@@ -196,9 +192,6 @@ export function DaftarMdPage() {
                   <div className="flex items-center gap-2 shrink-0">
                     <span className="px-2.5 py-0.5 rounded-full bg-red-100 text-red-700 font-bold text-xs font-mono">
                       {formatMdMonth(it.mdDate)}
-                    </span>
-                    <span className="material-symbols-outlined text-slate-400 text-lg">
-                      chevron_right
                     </span>
                   </div>
                 </div>

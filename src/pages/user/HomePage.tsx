@@ -12,6 +12,7 @@ import {
   type LocatorSummary,
 } from '../../lib/api'
 import { useAuth } from '../../contexts/AuthContext'
+import { adminHomePath } from '../../lib/auth'
 import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { useToday } from '../../hooks/useToday'
 import { AddLocatorModal } from '../../components/AddLocatorModal'
@@ -37,10 +38,8 @@ export function HomePage() {
   const isDesktop = user?.role === 'user-desktop'
 
   useEffect(() => {
-    if (user?.isAdminPc) {
-      navigate('/admin/labels', { replace: true })
-    } else if (user?.isAdmin || user?.isSuperAdmin) {
-      navigate('/admin', { replace: true })
+    if (user?.isAdminPc || user?.isAdmin || user?.isSuperAdmin) {
+      navigate(adminHomePath(user), { replace: true })
     }
   }, [user, navigate])
 
@@ -183,7 +182,7 @@ export function HomePage() {
           {(user?.isAdmin || user?.isSuperAdmin) && (
             <button
               type="button"
-              onClick={() => navigate('/admin')}
+              onClick={() => navigate(adminHomePath(user))}
               title="Admin Database"
               className="flex h-10 w-10 items-center justify-center rounded-xl border border-primary-200 bg-primary-50 text-primary-700 active:scale-95"
             >

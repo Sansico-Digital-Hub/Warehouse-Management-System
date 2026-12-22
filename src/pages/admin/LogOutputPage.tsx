@@ -50,6 +50,29 @@ const COLUMN_LABELS: Record<ColumnKey, string> = {
   'User Name': 'USER NAME',
 }
 
+const DEFAULT_VISIBLE_COLUMNS: ReadonlyArray<ColumnKey> = [
+  'Part',
+  'Qty',
+  'Locator',
+  'Time',
+  'Notes',
+  'MD',
+  'Status',
+]
+
+const COLUMN_WIDTHS: Record<ColumnKey, number> = {
+  Part: 150,
+  Qty: 90,
+  Unique: 220,
+  Locator: 150,
+  Time: 184,
+  Notes: 180,
+  MD: 64,
+  Status: 112,
+  NIK: 120,
+  'User Name': 120,
+}
+
 function formatNumber(value: number): string {
   return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 }
@@ -63,6 +86,121 @@ function formatLocalDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, '0')
   const day = String(date.getDate()).padStart(2, '0')
   return `${year}-${month}-${day}`
+}
+
+function renderLogCell(
+  column: ColumnKey,
+  row: ExportRow,
+  isExpired: boolean,
+  isInactive: boolean
+) {
+  switch (column) {
+    case 'Part':
+      return (
+        <td
+          key={column}
+          title={row.Part}
+          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap"
+        >
+          {row.Part}
+        </td>
+      )
+    case 'Qty':
+      return (
+        <td
+          key={column}
+          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center font-mono text-[11px] tabular-nums whitespace-nowrap"
+        >
+          {row.Qty}
+        </td>
+      )
+    case 'Unique':
+      return (
+        <td
+          key={column}
+          title={row.Unique}
+          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
+        >
+          {row.Unique || '—'}
+        </td>
+      )
+    case 'Locator':
+      return (
+        <td
+          key={column}
+          title={row.Locator}
+          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
+        >
+          {row.Locator}
+        </td>
+      )
+    case 'Time':
+      return (
+        <td
+          key={column}
+          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap"
+        >
+          {row.Time}
+        </td>
+      )
+    case 'Notes':
+      return (
+        <td
+          key={column}
+          title={row.Notes}
+          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap"
+        >
+          {row.Notes || '—'}
+        </td>
+      )
+    case 'MD':
+      return (
+        <td
+          key={column}
+          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center font-mono text-[11px] whitespace-nowrap"
+        >
+          {row.MD || '—'}
+        </td>
+      )
+    case 'Status':
+      return (
+        <td
+          key={column}
+          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center whitespace-nowrap"
+        >
+          <span
+            className={`rounded px-2 py-0.5 text-[11px] font-semibold ${isExpired
+              ? 'bg-red-600 text-white'
+              : isInactive
+                ? 'bg-slate-400 text-white'
+                : 'bg-emerald-100 text-emerald-800'
+              }`}
+          >
+            {statusLabel(row)}
+          </span>
+        </td>
+      )
+    case 'NIK':
+      return (
+        <td
+          key={column}
+          title={row.NIK}
+          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
+        >
+          {row.NIK || '—'}
+        </td>
+      )
+    case 'User Name':
+      return (
+        <td
+          key={column}
+          title={row['User Name']}
+          className="overflow-hidden text-ellipsis px-2.5 py-1 text-xs whitespace-nowrap"
+        >
+          {row['User Name'] || '—'}
+        </td>
+      )
+  }
 }
 
 function addDays(isoDate: string, days: number): string {
@@ -97,10 +235,15 @@ export function LogOutputPage() {
   const [facetValues, setFacetValues] = useState<Partial<Record<ColumnKey, string[]>>>({})
   const [facetLoading, setFacetLoading] = useState<ColumnKey | null>(null)
   const [popover, setPopover] = useState<PopoverState | null>(null)
-  const [showFull, setShowFull] = useState(false)
-  const [rangeCustom, setRangeCustom] = useState(false)
-  const [from, setFrom] = useState(() => addDays(formatLocalDate(new Date()), -14))
-  const [to, setTo] = useState(() => formatLocalDate(new Date()))
+  const [columnsMenu, setColumnsMenu] = useState<{ top: number; left: number } | null>(null)
+  const [visibleColumns, setVisibleColumns] = useState<ReadonlyArray<ColumnKey>>(
+    () => TABLE_COLUMNS.filter((column) => DEFAULT_VISIBLE_COLUMNS.includes(column))
+  )
+  const [from, setFrom] = useState(() => {
+    const saturday = weekEndingOf(formatLocalDate(new Date()))
+    return addDays(saturday, -7)
+  })
+  const [to, setTo] = useState(() => weekEndingOf(formatLocalDate(new Date())))
   const [toast, setToast] = useState<Toast | null>(null)
 
   const canSeeUserStatus = Boolean(user?.isAdmin || user?.isSuperAdmin)
@@ -116,16 +259,14 @@ export function LogOutputPage() {
   const hasActiveFilter =
     debouncedSearch.trim().length > 0 || Object.keys(filters).length > 0
 
-  const useDateRange = !showFull && (rangeCustom || !hasActiveFilter)
-
   const loadData = useCallback(async () => {
     if (initialLoadRef.current) setIsLoading(true)
     setError(null)
     const requestId = ++requestSeqRef.current
     try {
       const data = await getLogData({
-        from: useDateRange && from ? rangeStart(from) : undefined,
-        to: useDateRange && to ? rangeEnd(to) : undefined,
+        from: from ? rangeStart(from) : undefined,
+        to: to ? rangeEnd(to) : undefined,
         markDeletedUsers: canSeeUserStatus,
         q: debouncedSearch.trim() || undefined,
         filters,
@@ -141,7 +282,7 @@ export function LogOutputPage() {
         setIsLoading(false)
       }
     }
-  }, [from, to, canSeeUserStatus, useDateRange, debouncedSearch, filters])
+  }, [from, to, canSeeUserStatus, debouncedSearch, filters])
 
   useEffect(() => {
     void loadData()
@@ -187,26 +328,16 @@ export function LogOutputPage() {
 
   const setShortcut = (offset: number) => {
     const currentSaturday = weekEndingOf(formatLocalDate(new Date()))
-    setShowFull(false)
-    setRangeCustom(true)
     setFrom(addDays(currentSaturday, offset - 7))
     setTo(addDays(currentSaturday, offset))
   }
 
   const handleFromChange = (value: string) => {
-    setShowFull(false)
-    setRangeCustom(true)
     setFrom(value)
   }
 
   const handleToChange = (value: string) => {
-    setShowFull(false)
-    setRangeCustom(true)
     setTo(value)
-  }
-
-  const toggleShowFull = () => {
-    setShowFull((prev) => !prev)
   }
 
   const resetFilters = () => {
@@ -216,9 +347,38 @@ export function LogOutputPage() {
     setPopover(null)
   }
 
+  const toggleColumnVisibility = (column: ColumnKey) => {
+    setVisibleColumns((prev) => {
+      if (prev.includes(column)) {
+        if (prev.length === 1) return prev
+        return prev.filter((value) => value !== column)
+      }
+      return TABLE_COLUMNS.filter(
+        (value) => prev.includes(value) || value === column
+      )
+    })
+    setFilters((prev) => {
+      if (!prev[column]) return prev
+      const next = { ...prev }
+      delete next[column]
+      return next
+    })
+    setPopover((prev) => (prev?.column === column ? null : prev))
+  }
+
+  const openColumnsMenu = (event: MouseEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect()
+    setPopover(null)
+    setColumnsMenu({
+      top: rect.bottom + 4,
+      left: Math.max(16, Math.min(rect.left, window.innerWidth - 260)),
+    })
+  }
+
   const openPopover = (column: ColumnKey, event: MouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
     const cached = facetValues[column]
+    setColumnsMenu(null)
     setPopover({
       column,
       top: rect.bottom + 4,
@@ -331,15 +491,17 @@ export function LogOutputPage() {
     popoverValues.length > 0 &&
     popoverValues.every((value) => popover.selected.includes(value))
 
-  const modeLabel = hasActiveFilter
-    ? useDateRange
-      ? ' (filtered range)'
-      : ' (all data)'
-    : showFull
-      ? ' (full data)'
-      : rangeCustom
-        ? ' (custom range)'
-        : ' (last 2 weeks)'
+  const modeLabel = hasActiveFilter ? ' (filtered range)' : ''
+
+  const orderedVisibleColumns = useMemo(
+    () => TABLE_COLUMNS.filter((column) => visibleColumns.includes(column)),
+    [visibleColumns]
+  )
+
+  const tableMinWidth = useMemo(
+    () => orderedVisibleColumns.reduce((sum, column) => sum + COLUMN_WIDTHS[column], 0),
+    [orderedVisibleColumns]
+  )
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-slate-50 text-slate-900">
@@ -460,20 +622,17 @@ export function LogOutputPage() {
                 className="rounded border border-slate-300 px-2 py-1 font-mono text-xs"
               />
             </label>
-            {!rangeCustom && !showFull && !hasActiveFilter && (
-              <span className="rounded bg-blue-50 px-2 py-0.5 text-[11px] font-semibold text-[#1E3A8A]">
-                 Last 2 weeks
-              </span>
-            )}
           </div>
           <div className="flex items-center gap-1.5">
             <button
               type="button"
-              onClick={toggleShowFull}
-              disabled={isLoading}
-              className="rounded border border-[#1E3A8A] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] hover:bg-blue-50 disabled:opacity-50"
+              onClick={openColumnsMenu}
+              aria-haspopup="true"
+              aria-expanded={columnsMenu !== null}
+              className="flex items-center gap-1 rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-700 hover:bg-slate-50"
             >
-              {showFull ? 'Show Recent' : 'Show Full'}
+              <span className="material-symbols-outlined text-sm">view_column</span>
+              <span>Columns ({orderedVisibleColumns.length}/{TABLE_COLUMNS.length})</span>
             </button>
             <button
               type="button"
@@ -498,22 +657,18 @@ export function LogOutputPage() {
             onScroll={virtual.onScroll}
             className="flex-1 min-h-0 overflow-auto"
           >
-            <table className="w-full min-w-[1390px] table-fixed border-collapse text-left">
+            <table
+              className="w-full table-fixed border-collapse text-left"
+              style={{ minWidth: tableMinWidth }}
+            >
               <colgroup>
-                <col style={{ width: '150px' }} />
-                <col style={{ width: '90px' }} />
-                <col style={{ width: '220px' }} />
-                <col style={{ width: '150px' }} />
-                <col style={{ width: '184px' }} />
-                <col style={{ width: '180px' }} />
-                <col style={{ width: '64px' }} />
-                <col style={{ width: '112px' }} />
-                <col style={{ width: '120px' }} />
-                <col style={{ width: '120px' }} />
+                {orderedVisibleColumns.map((column) => (
+                  <col key={column} style={{ width: `${COLUMN_WIDTHS[column]}px` }} />
+                ))}
               </colgroup>
               <thead className="sticky top-0 z-10 bg-slate-50">
                 <tr className="border-b border-slate-200">
-                  {TABLE_COLUMNS.map((column) => {
+                  {orderedVisibleColumns.map((column) => {
                     const isFiltered = Boolean(filters[column]?.length)
                     return (
                       <th
@@ -552,7 +707,7 @@ export function LogOutputPage() {
                 {isLoading ? (
                   <tr>
                     <td
-                      colSpan={TABLE_COLUMNS.length}
+                      colSpan={orderedVisibleColumns.length}
                       className="px-4 py-16 text-center text-sm text-slate-500"
                     >
                       <div className="flex flex-col items-center gap-2">
@@ -566,7 +721,7 @@ export function LogOutputPage() {
                 ) : filteredRows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={TABLE_COLUMNS.length}
+                      colSpan={orderedVisibleColumns.length}
                       className="px-4 py-16 text-center text-sm text-slate-500"
                     >
                       <div className="flex flex-col items-center gap-2">
@@ -594,7 +749,7 @@ export function LogOutputPage() {
                   <>
                     {virtual.padTop > 0 && (
                       <tr aria-hidden="true" style={{ height: virtual.padTop, borderTopWidth: 0 }}>
-                        <td colSpan={TABLE_COLUMNS.length} style={{ padding: 0 }} />
+                        <td colSpan={orderedVisibleColumns.length} style={{ padding: 0 }} />
                       </tr>
                     )}
                     {filteredRows.slice(virtual.start, virtual.end).map((row, offset) => {
@@ -611,69 +766,15 @@ export function LogOutputPage() {
                               : 'bg-white hover:bg-slate-50'
                             }`}
                         >
-                          <td
-                            title={row.Part}
-                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] font-bold whitespace-nowrap"
-                          >
-                            {row.Part}
-                          </td>
-                          <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center font-mono text-[11px] tabular-nums whitespace-nowrap">
-                            {row.Qty}
-                          </td>
-                          <td
-                            title={row.Unique}
-                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
-                          >
-                            {row.Unique || '—'}
-                          </td>
-                          <td
-                            title={row.Locator}
-                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
-                          >
-                            {row.Locator}
-                          </td>
-                          <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap">
-                            {row.Time}
-                          </td>
-                          <td
-                            title={row.Notes}
-                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-xs whitespace-nowrap"
-                          >
-                            {row.Notes || '—'}
-                          </td>
-                          <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center font-mono text-[11px] whitespace-nowrap">
-                            {row.MD || '—'}
-                          </td>
-                          <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center whitespace-nowrap">
-                            <span
-                              className={`rounded px-2 py-0.5 text-[11px] font-semibold ${isExpired
-                                ? 'bg-red-600 text-white'
-                                : isInactive
-                                  ? 'bg-slate-400 text-white'
-                                  : 'bg-emerald-100 text-emerald-800'
-                                }`}
-                            >
-                              {statusLabel(row)}
-                            </span>
-                          </td>
-                          <td
-                            title={row.NIK}
-                            className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 font-mono text-[11px] whitespace-nowrap"
-                          >
-                            {row.NIK || '—'}
-                          </td>
-                          <td
-                            title={row['User Name']}
-                            className="overflow-hidden text-ellipsis px-2.5 py-1 text-xs whitespace-nowrap"
-                          >
-                            {row['User Name'] || '—'}
-                          </td>
+                          {orderedVisibleColumns.map((column) =>
+                            renderLogCell(column, row, isExpired, isInactive)
+                          )}
                         </tr>
                       )
                     })}
                     {virtual.padBottom > 0 && (
                       <tr aria-hidden="true" style={{ height: virtual.padBottom, borderTopWidth: 0 }}>
-                        <td colSpan={TABLE_COLUMNS.length} style={{ padding: 0 }} />
+                        <td colSpan={orderedVisibleColumns.length} style={{ padding: 0 }} />
                       </tr>
                     )}
                   </>
@@ -687,14 +788,6 @@ export function LogOutputPage() {
               <span className="text-xs text-slate-600 tabular-nums">
                 Showing {filteredRows.length} rows{modeLabel}
               </span>
-              <button
-                type="button"
-                onClick={toggleShowFull}
-                disabled={isLoading}
-                className="rounded border border-[#1E3A8A] bg-white px-2.5 py-1 text-[11px] font-semibold text-[#1E3A8A] hover:bg-blue-50 disabled:opacity-50"
-              >
-                {showFull ? 'Show Recent' : 'Show Full'}
-              </button>
             </div>
             <span className="font-mono text-[11px] font-semibold text-[#1E3A8A] tabular-nums">
               Total Qty: {formatNumber(totalQty)} pcs
@@ -702,6 +795,77 @@ export function LogOutputPage() {
           </div>
         </div>
       </main>
+
+      {columnsMenu && (
+        <>
+          <button
+            type="button"
+            aria-label="Close columns menu"
+            onClick={() => setColumnsMenu(null)}
+            className="fixed inset-0 z-40 cursor-default"
+          />
+          <div
+            className="fixed z-50 flex w-60 flex-col gap-2 rounded-md border border-slate-300 bg-white p-3 shadow-xl"
+            style={{ top: columnsMenu.top, left: columnsMenu.left }}
+          >
+            <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+              <span className="text-[11px] font-bold uppercase text-slate-900">
+                Show Columns
+              </span>
+              <button
+                type="button"
+                onClick={() => setColumnsMenu(null)}
+                aria-label="Close columns menu"
+                className="text-slate-500 hover:text-slate-900"
+              >
+                <span className="material-symbols-outlined text-base">close</span>
+              </button>
+            </div>
+            <div className="flex max-h-72 flex-col gap-1 overflow-y-auto rounded border border-slate-200 bg-slate-50/50 p-1.5">
+              {TABLE_COLUMNS.map((column) => {
+                const isChecked = visibleColumns.includes(column)
+                return (
+                  <label
+                    key={column}
+                    className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-slate-900 hover:bg-white"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={isChecked}
+                      disabled={isChecked && visibleColumns.length === 1}
+                      onChange={() => toggleColumnVisibility(column)}
+                      className="h-3.5 w-3.5 rounded border-slate-300 accent-[#1E3A8A]"
+                    />
+                    <span>{COLUMN_LABELS[column]}</span>
+                  </label>
+                )
+              })}
+            </div>
+            <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-1.5">
+              <button
+                type="button"
+                onClick={() => setVisibleColumns(TABLE_COLUMNS)}
+                className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Show All
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setVisibleColumns(
+                    TABLE_COLUMNS.filter((column) =>
+                      DEFAULT_VISIBLE_COLUMNS.includes(column)
+                    )
+                  )
+                }
+                className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
+              >
+                Default
+              </button>
+            </div>
+          </div>
+        </>
+      )}
 
       {popover && (
         <>

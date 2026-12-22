@@ -5,11 +5,14 @@ import {
   useRef,
   useState,
   type FormEvent,
+  type MouseEvent,
 } from 'react'
 import {
   getInventoryPivot,
   getInventoryPivotByLocator,
+  getInventoryPivotItems,
   getInventoryPivotSuggestions,
+  type InventoryPivotItemRow,
   type InventoryPivotSuggestion,
 } from '../../lib/api'
 import { useVirtualRows } from '../../hooks/useVirtualRows'
@@ -21,8 +24,31 @@ function formatNumber(value: number): string {
 interface PivotDisplayRow {
   label: string
   qty: number
+  md: string
   first_in_at: string
   first_in_display: string
+}
+
+interface ExpandedLocator {
+  locator: string
+  top: number
+  left: number
+  width: number
+}
+
+function addMonths(date: Date, months: number): Date {
+  const next = new Date(date)
+  next.setMonth(next.getMonth() + months)
+  return next
+}
+
+function ageRowClass(iso: string): string {
+  const entered = new Date(iso)
+  if (Number.isNaN(entered.getTime())) return 'bg-white hover:bg-slate-50'
+  const now = Date.now()
+  if (now >= addMonths(entered, 3).getTime()) return 'bg-red-100 hover:bg-red-200'
+  if (now >= addMonths(entered, 2).getTime()) return 'bg-yellow-100 hover:bg-yellow-200'
+  return 'bg-white hover:bg-slate-50'
 }
 
 export interface PivotPageProps {
@@ -46,11 +72,17 @@ export function PivotPage({
   const [isLoading, setIsLoading] = useState(false)
   const [isLoadingSuggestions, setIsLoadingSuggestions] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [exactSearch, setExactSearch] = useState(false)
+  const [expanded, setExpanded] = useState<ExpandedLocator | null>(null)
+  const [expandedItems, setExpandedItems] = useState<InventoryPivotItemRow[]>([])
+  const [expandedLoading, setExpandedLoading] = useState(false)
+  const [expandedError, setExpandedError] = useState<string | null>(null)
 
   const inputRef = useRef<HTMLInputElement>(null)
   const debounceRef = useRef<number | null>(null)
   const requestSeqRef = useRef(0)
   const suggestionSeqRef = useRef(0)
+  const expandedSeqRef = useRef(0)
 
   const fetchSuggestions = useCallback(async (rawQuery: string) => {
     const trimmed = rawQuery.trim()
@@ -96,14 +128,24 @@ export function PivotPage({
         setError(null)
         setIsLoading(false)
         setIsLoadingSuggestions(false)
+        setExactSearch(false)
+        setExpanded(null)
+        setExpandedItems([])
+        setExpandedError(null)
+        setExpandedLoading(false)
         return
       }
 
       const requestId = ++requestSeqRef.current
       setHasSearched(true)
       setActiveQuery(trimmed)
+      setExactSearch(Boolean(options?.exact))
       setIsLoading(true)
       setError(null)
+      setExpanded(null)
+      setExpandedItems([])
+      setExpandedError(null)
+      setExpandedLoading(false)
 
       if (options?.refreshSuggestions !== false) {
         void fetchSuggestions(trimmed)
@@ -125,6 +167,7 @@ export function PivotPage({
             locatorItems.map((row) => ({
               label: row.part,
               qty: row.qty,
+              md: row.md,
               first_in_at: row.first_in_at,
               first_in_display: row.first_in_display,
             }))
@@ -135,6 +178,7 @@ export function PivotPage({
             partResult.value.map((row) => ({
               label: row.locator,
               qty: row.qty,
+              md: row.md,
               first_in_at: row.first_in_at,
               first_in_display: row.first_in_display,
             }))
@@ -227,6 +271,7 @@ export function PivotPage({
     }
     requestSeqRef.current += 1
     suggestionSeqRef.current += 1
+    expandedSeqRef.current += 1
     setPartInput('')
     setActiveQuery('')
     setHasSearched(false)
@@ -237,7 +282,59 @@ export function PivotPage({
     setError(null)
     setIsLoading(false)
     setIsLoadingSuggestions(false)
+    setExactSearch(false)
+    setExpanded(null)
+    setExpandedItems([])
+    setExpandedError(null)
+    setExpandedLoading(false)
     inputRef.current?.focus()
+  }
+
+  const toggleLocatorExpanded = (
+    row: PivotDisplayRow,
+    event: MouseEvent<HTMLTableRowElement>
+  ) => {
+    if (resultMode !== 'part') return
+    if (expanded?.locator === row.label) {
+      expandedSeqRef.current += 1
+      setExpanded(null)
+      setExpandedItems([])
+      setExpandedError(null)
+      setExpandedLoading(false)
+      return
+    }
+    const rect = event.currentTarget.getBoundingClientRect()
+    const width = Math.min(Math.max(rect.width, 560), window.innerWidth - 32)
+    const left = Math.max(16, Math.min(rect.left, window.innerWidth - width - 16))
+    setExpanded({
+      locator: row.label,
+      top: rect.bottom + 4,
+      left,
+      width,
+    })
+    setExpandedItems([])
+    setExpandedError(null)
+    setExpandedLoading(true)
+    const requestId = ++expandedSeqRef.current
+    void getInventoryPivotItems({
+      part: activeQuery,
+      locator: row.label,
+      exact: exactSearch,
+    })
+      .then((items) => {
+        if (requestId !== expandedSeqRef.current) return
+        setExpandedItems(items)
+      })
+      .catch((err) => {
+        if (requestId !== expandedSeqRef.current) return
+        setExpandedItems([])
+        setExpandedError(
+          err instanceof Error ? err.message : 'Failed to load locator items'
+        )
+      })
+      .finally(() => {
+        if (requestId === expandedSeqRef.current) setExpandedLoading(false)
+      })
   }
 
   const totalQty = useMemo(
@@ -257,7 +354,7 @@ export function PivotPage({
         <header className="shrink-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3 shadow-xs">
           <div className="flex items-center gap-3">
             <h2 className="text-xl font-semibold text-slate-900">
-              Pivot Item Recomendation
+              Pivot Recomendation
             </h2>
             <span className="rounded bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A]">
               ADMIN
@@ -498,6 +595,7 @@ export function PivotPage({
                     <colgroup>
                       <col />
                       <col className="w-28 sm:w-32" />
+                      <col className="w-28 sm:w-32" />
                       <col className="w-32 sm:w-40" />
                     </colgroup>
                     <thead className="sticky top-0 z-10 bg-slate-50">
@@ -508,8 +606,11 @@ export function PivotPage({
                         <th className="border-r border-slate-200 px-4 py-2.5 text-left text-[11px] font-bold uppercase text-slate-600">
                           QUANTITY
                         </th>
+                        <th className="border-r border-slate-200 px-4 py-2.5 text-left text-[11px] font-bold uppercase text-slate-600">
+                          MD
+                        </th>
                         <th className="px-4 py-2.5 text-left text-[11px] font-bold uppercase text-slate-600">
-                          {resultMode === 'locator' ? 'TIME' : 'WAKTU MASUK'}
+                          TIME
                         </th>
                       </tr>
                     </thead>
@@ -517,7 +618,7 @@ export function PivotPage({
                       {isLoading ? (
                         <tr>
                           <td
-                            colSpan={3}
+                            colSpan={4}
                             className="px-4 py-16 text-center text-sm text-slate-500"
                           >
                             <div className="flex flex-col items-center gap-2">
@@ -531,7 +632,7 @@ export function PivotPage({
                       ) : rows.length === 0 ? (
                         <tr>
                           <td
-                            colSpan={3}
+                            colSpan={4}
                             className="px-4 py-16 text-center text-sm text-slate-500"
                           >
                             <div className="flex flex-col items-center gap-2">
@@ -551,36 +652,39 @@ export function PivotPage({
                         <>
                           {virtual.padTop > 0 && (
                             <tr aria-hidden="true" style={{ height: virtual.padTop, borderTopWidth: 0 }}>
-                              <td colSpan={3} style={{ padding: 0 }} />
+                              <td colSpan={4} style={{ padding: 0 }} />
                             </tr>
                           )}
                           {rows.slice(virtual.start, virtual.end).map((row, offset) => {
-                            const rank = virtual.start + offset + 1
-                            const isOldest = rank === 1
+                            const rowIndex = virtual.start + offset
+                            const isLocatorRow = resultMode === 'part'
+                            const isExpanded = expanded?.locator === row.label
                             return (
                               <tr
-                                key={`${row.label}-${rank}`}
-                                className={`h-10 ${
-                                  isOldest
-                                    ? 'bg-blue-50/70 hover:bg-blue-50'
-                                    : 'bg-white hover:bg-slate-50'
-                                }`}
+                                key={`${row.label}-${rowIndex}`}
+                                onClick={
+                                  isLocatorRow
+                                    ? (event) => toggleLocatorExpanded(row, event)
+                                    : undefined
+                                }
+                                className={`h-10 ${ageRowClass(row.first_in_at)} ${
+                                  isLocatorRow ? 'cursor-pointer' : ''
+                                } ${isExpanded ? 'ring-1 ring-inset ring-[#1E3A8A]/40' : ''}`}
                               >
                                 <td
                                   title={row.label}
                                   className="overflow-hidden text-ellipsis border-r border-slate-200 px-4 py-1.5 text-left font-mono text-xs font-bold text-slate-900 whitespace-nowrap"
                                 >
-                                  <div className="flex min-w-0 items-center gap-2">
-                                    <span className="truncate">{row.label}</span>
-                                    {isOldest && (
-                                      <span className="shrink-0 rounded bg-emerald-100 px-1.5 py-0.5 font-sans text-[10px] font-bold text-emerald-800">
-                                        FIFO #1
-                                      </span>
-                                    )}
-                                  </div>
+                                  {row.label}
                                 </td>
                                 <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-4 py-1.5 text-left font-mono text-xs font-semibold tabular-nums text-slate-900 whitespace-nowrap">
                                   {formatNumber(row.qty)}
+                                </td>
+                                <td
+                                  title={row.md}
+                                  className="overflow-hidden text-ellipsis border-r border-slate-200 px-4 py-1.5 text-left font-mono text-xs tabular-nums text-slate-700 whitespace-nowrap"
+                                >
+                                  {row.md || '—'}
                                 </td>
                                 <td className="overflow-hidden text-ellipsis px-4 py-1.5 text-left font-mono text-xs tabular-nums text-slate-700 whitespace-nowrap">
                                   {row.first_in_display || '—'}
@@ -590,7 +694,7 @@ export function PivotPage({
                           })}
                           {virtual.padBottom > 0 && (
                             <tr aria-hidden="true" style={{ height: virtual.padBottom, borderTopWidth: 0 }}>
-                              <td colSpan={3} style={{ padding: 0 }} />
+                              <td colSpan={4} style={{ padding: 0 }} />
                             </tr>
                           )}
                         </>
@@ -691,6 +795,132 @@ export function PivotPage({
           </div>
         )}
       </main>
+
+      {expanded && (
+        <>
+          <button
+            type="button"
+            aria-label="Close locator items"
+            onClick={() => {
+              expandedSeqRef.current += 1
+              setExpanded(null)
+              setExpandedItems([])
+              setExpandedError(null)
+              setExpandedLoading(false)
+            }}
+            className="fixed inset-0 z-40 cursor-default"
+          />
+          <div
+            className="fixed z-50 flex max-h-80 flex-col overflow-hidden rounded-md border border-slate-300 bg-white shadow-xl"
+            style={{
+              top: Math.min(expanded.top, Math.max(16, window.innerHeight - 300)),
+              left: expanded.left,
+              width: expanded.width,
+            }}
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-50 px-4 py-2">
+              <span className="font-mono text-[11px] font-bold uppercase text-slate-700">
+                LOCATOR: {expanded.locator}
+              </span>
+              <button
+                type="button"
+                aria-label="Close locator items"
+                onClick={() => {
+                  expandedSeqRef.current += 1
+                  setExpanded(null)
+                  setExpandedItems([])
+                  setExpandedError(null)
+                  setExpandedLoading(false)
+                }}
+                className="text-slate-500 hover:text-slate-900"
+              >
+                <span className="material-symbols-outlined text-base">close</span>
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-auto">
+              <table className="w-full min-w-[520px] table-fixed border-collapse text-left">
+                <colgroup>
+                  <col />
+                  <col style={{ width: '90px' }} />
+                  <col style={{ width: '100px' }} />
+                  <col style={{ width: '130px' }} />
+                </colgroup>
+                <thead className="sticky top-0 z-10 bg-slate-50">
+                  <tr className="border-b border-slate-200">
+                    <th className="border-r border-slate-200 px-4 py-2 text-[11px] font-bold uppercase text-slate-600">
+                      PART NUMBER
+                    </th>
+                    <th className="border-r border-slate-200 px-4 py-2 text-left text-[11px] font-bold uppercase text-slate-600">
+                      QUANTITY
+                    </th>
+                    <th className="border-r border-slate-200 px-4 py-2 text-left text-[11px] font-bold uppercase text-slate-600">
+                      MD
+                    </th>
+                    <th className="px-4 py-2 text-left text-[11px] font-bold uppercase text-slate-600">
+                      TIME
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {expandedLoading ? (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="px-4 py-8 text-center text-xs text-slate-500"
+                      >
+                        Loading items...
+                      </td>
+                    </tr>
+                  ) : expandedError ? (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="px-4 py-8 text-center text-xs font-semibold text-red-600"
+                      >
+                        {expandedError}
+                      </td>
+                    </tr>
+                  ) : expandedItems.length === 0 ? (
+                    <tr>
+                      <td
+                        colSpan={4}
+                        className="px-4 py-8 text-center text-xs text-slate-500"
+                      >
+                        No items in this locator
+                      </td>
+                    </tr>
+                  ) : (
+                    expandedItems.map((item) => (
+                      <tr key={item.id} className="h-9 bg-white hover:bg-slate-50">
+                        <td
+                          title={item.part}
+                          className="overflow-hidden text-ellipsis border-r border-slate-200 px-4 py-1.5 font-mono text-[11px] font-bold text-slate-900 whitespace-nowrap"
+                        >
+                          <span className="whitespace-pre">{'    '}</span>
+                          {item.part}
+                        </td>
+                        <td className="overflow-hidden text-ellipsis border-r border-slate-200 px-4 py-1.5 font-mono text-[11px] tabular-nums text-slate-900 whitespace-nowrap">
+                          {formatNumber(item.qty)}
+                        </td>
+                        <td
+                          title={item.md}
+                          className="overflow-hidden text-ellipsis border-r border-slate-200 px-4 py-1.5 font-mono text-[11px] tabular-nums text-slate-700 whitespace-nowrap"
+                        >
+                          {item.md || '—'}
+                        </td>
+                        <td className="overflow-hidden text-ellipsis px-4 py-1.5 font-mono text-[11px] tabular-nums text-slate-700 whitespace-nowrap">
+                          {item.first_in_display || '—'}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
     </div>
   )
 }

@@ -11,6 +11,7 @@ import { normaliseScanLocator } from '../../lib/scanFlow'
 import { createOutScanItem, type OutScanQueueItem } from '../../lib/outScan'
 import { playSuccessBeep, playErrorTone, playDuplicateBuzz } from '../../lib/audio'
 import { ScanInputBar } from '../../components/ScanInputBar'
+import { adminHomePath } from '../../lib/auth'
 import { PivotPage } from '../admin/PivotPage'
 
 
@@ -21,10 +22,8 @@ export function DashboardPage() {
 
   // Redirect admin directly to admin dashboard
   useEffect(() => {
-    if (user?.isAdminPc) {
-      navigate('/admin/labels', { replace: true })
-    } else if (user?.isAdmin || user?.isSuperAdmin) {
-      navigate('/admin', { replace: true })
+    if (user?.isAdminPc || user?.isAdmin || user?.isSuperAdmin) {
+      navigate(adminHomePath(user), { replace: true })
     }
   }, [user, navigate])
 

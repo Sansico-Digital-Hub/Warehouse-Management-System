@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
+import { adminHomePath } from '../../lib/auth'
 import { PrintecLogo } from '../../components/PrintecLogo'
 
 const MAX_FAILED_ATTEMPTS = 5
@@ -29,15 +30,7 @@ export function LoginPage() {
 
   useEffect(() => {
     if (!session || !user || !user.approved) return
-    navigate(
-      fromPath ||
-        (user.isAdminPc
-          ? '/admin/labels'
-          : user.isAdmin || user.isSuperAdmin
-          ? '/admin'
-          : '/'),
-      { replace: true }
-    )
+    navigate(fromPath || adminHomePath(user), { replace: true })
   }, [session, user, fromPath, navigate])
 
   useEffect(() => {
@@ -78,15 +71,7 @@ export function LoginPage() {
 
     try {
       const profile = await signIn(nik, password)
-      navigate(
-        fromPath ||
-          (profile.isAdminPc
-            ? '/admin/labels'
-            : profile.isAdmin || profile.isSuperAdmin
-            ? '/admin'
-            : '/'),
-        { replace: true }
-      )
+      navigate(fromPath || adminHomePath(profile), { replace: true })
     } catch (err) {
       const nextFailed = failedCount + 1
       setFailedCount(nextFailed)

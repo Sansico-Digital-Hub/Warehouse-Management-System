@@ -540,6 +540,7 @@ export interface InventoryListingRow {
   unique_code: string
   is_manual: boolean
   time: string
+  time_at: string
 }
 
 interface InventoryListingRaw {
@@ -559,7 +560,7 @@ export interface InventoryListingParams {
   scope?: 'recent' | 'full'
   from?: string
   q?: string
-  filters?: Partial<Record<'locator' | 'part' | 'description' | 'qty' | 'time', string[]>>
+  filters?: Partial<Record<'locator' | 'part' | 'description' | 'qty' | 'md' | 'time', string[]>>
 }
 
 export interface InventoryTotals {
@@ -598,6 +599,7 @@ export async function getInventoryListing(
     unique_code: row.unique_code ?? '',
     is_manual: row.is_manual,
     time: formatExportTime(row.created_at),
+    time_at: row.created_at,
   }))
 }
 
@@ -610,7 +612,7 @@ export async function getInventoryTotals(): Promise<InventoryTotals> {
 }
 
 export async function getInventoryFacets(
-  column: 'locator' | 'part' | 'description' | 'qty' | 'time'
+  column: 'locator' | 'part' | 'description' | 'qty' | 'md' | 'time'
 ): Promise<string[]> {
   return http.get<string[]>('/api/inventory/listing-facets', { column })
 }
@@ -631,6 +633,7 @@ function formatPivotDate(value: string | Date): string {
 export interface InventoryPivotRow {
   locator: string
   qty: number
+  md: string
   first_in_at: string
   first_in_display: string
 }
@@ -638,6 +641,7 @@ export interface InventoryPivotRow {
 interface InventoryPivotRaw {
   locator: string | null
   qty: number | string | null
+  md?: string | null
   first_in_at: string
 }
 
@@ -654,6 +658,7 @@ export async function getInventoryPivot(
   return rows.map((row) => ({
     locator: row.locator ?? '-',
     qty: Number(row.qty ?? 0),
+    md: row.md ?? '',
     first_in_at: row.first_in_at,
     first_in_display: formatPivotDate(row.first_in_at),
   }))
@@ -662,6 +667,7 @@ export async function getInventoryPivot(
 export interface InventoryPivotLocatorRow {
   part: string
   qty: number
+  md: string
   first_in_at: string
   first_in_display: string
 }
@@ -669,6 +675,7 @@ export interface InventoryPivotLocatorRow {
 interface InventoryPivotLocatorRaw {
   part: string | null
   qty: number | string | null
+  md?: string | null
   first_in_at: string
 }
 
@@ -684,6 +691,50 @@ export async function getInventoryPivotByLocator(
   return rows.map((row) => ({
     part: row.part ?? '-',
     qty: Number(row.qty ?? 0),
+    md: row.md ?? '',
+    first_in_at: row.first_in_at,
+    first_in_display: formatPivotDate(row.first_in_at),
+  }))
+}
+
+export interface InventoryPivotItemRow {
+  id: string
+  part: string
+  qty: number
+  md: string
+  first_in_at: string
+  first_in_display: string
+}
+
+interface InventoryPivotItemRaw {
+  id: string
+  part: string | null
+  qty: number | string | null
+  md?: string | null
+  first_in_at: string
+}
+
+export async function getInventoryPivotItems(params: {
+  part: string
+  locator: string
+  exact?: boolean
+}): Promise<InventoryPivotItemRow[]> {
+  const part = params.part.trim()
+  const locator = params.locator.trim()
+  if (!part || !locator) return []
+  const rows = await http.get<InventoryPivotItemRaw[]>(
+    '/api/inventory/pivot-items',
+    {
+      part,
+      locator,
+      exact: params.exact ? 'true' : undefined,
+    }
+  )
+  return rows.map((row) => ({
+    id: row.id,
+    part: row.part ?? '-',
+    qty: Number(row.qty ?? 0),
+    md: row.md ?? '',
     first_in_at: row.first_in_at,
     first_in_display: formatPivotDate(row.first_in_at),
   }))
