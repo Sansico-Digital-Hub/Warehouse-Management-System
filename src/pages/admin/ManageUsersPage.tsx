@@ -404,7 +404,8 @@ export function ManageUsersPage() {
                     const isSelf = row.id === user?.id
                     const isSelected = selectedIds.includes(row.id)
                     const busy = busyId === row.id
-                    const compCodeEligible = row.role === 'super-admin' || row.role === 'admin-pc'
+                    const compCodeEligible =
+                      row.role === 'super-admin' || row.role === 'admin' || row.role === 'admin-pc'
                     const compCodeBusy = compCodeBusyId === row.id
                     return (
                       <tr

@@ -27,7 +27,7 @@ Halaman tidak menampilkan live preview QR label dan tidak menampilkan ringkasan 
 | Part | Hanya item yang ada di `parts_master` |
 | Qty | Default dari master, boleh diubah; harus bilangan bulat > 0 |
 | Copies | 1–100; setiap copy menghasilkan unique + QR berbeda |
-| Comp Code | 6 karakter kanan dari `profiles.comp_code` akun yang login; diisi super-admin di User Manager untuk role `super-admin` dan `admin-pc` |
+| Comp Code | 6 karakter kanan dari `profiles.comp_code` akun yang login; diisi super-admin di User Manager untuk role `super-admin`, `admin`, dan `admin-pc` |
 | Mode | `Normal` atau `RE`; `RE` tetap membuat label baru dengan unique baru dan hanya mencatat log `RE` |
 | Label MD | Wajib 4 digit `MMYY` jika part ditandai `needs_md` |
 
@@ -76,7 +76,7 @@ Arti numerik formula tersebut:
 - Penjumlahan lalu perkalian `* 100` setara dengan menambahkan dua digit centisecond (`00`–`99`) di belakang timestamp 12 digit.
 - Hasil akhir unique: `CompName` (6 karakter) + `YYMMDDHHMMSS` (12 digit) + `CC` (2 digit) = 20 karakter.
 
-Di browser, `Environ("computername")` tidak tersedia. Nilai `CompName` diambil dari Comp Code akun (`profiles.comp_code`) yang diatur super-admin di User Manager, sehingga unique mengikuti format yang sama untuk role `super-admin` dan `admin-pc`.
+Di browser, `Environ("computername")` tidak tersedia. Nilai `CompName` diambil dari Comp Code akun (`profiles.comp_code`) yang diatur super-admin di User Manager, sehingga unique mengikuti format yang sama untuk role `super-admin`, `admin`, dan `admin-pc`.
 
 Implementasi di `src/lib/label.ts`:
 
@@ -103,7 +103,7 @@ Unique   = NER-WH26110300333705
 ## 8. Referensi File
 
 - `src/pages/admin/BuatLabelPage.tsx` — form parameter, Data Preview text-only, antrean, validasi, dan aksi cetak.
-- `src/pages/admin/ManageUsersPage.tsx` — kolom dan input Comp Code untuk role `super-admin` dan `admin-pc`.
+- `src/pages/admin/ManageUsersPage.tsx` — kolom dan input Comp Code untuk role `super-admin`, `admin`, dan `admin-pc`.
 - `src/lib/label.ts` — normalisasi Comp Code, formula unique, payload, validasi item, dan print plan.
 - `src/contexts/AuthContext.tsx` — menyimpan `compCode` dari profil login.
 - `src/hooks/useThermalPrint.ts` — alur render QR dan `window.print()`.
