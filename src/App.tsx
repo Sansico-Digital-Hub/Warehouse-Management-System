@@ -11,7 +11,7 @@ import { LocatorPage } from './pages/user/LocatorPage'
 import { QRPage } from './pages/user/QRPage'
 import { AdminPage } from './pages/admin/AdminPage'
 import { PivotPage } from './pages/admin/PivotPage'
-import { DaftarMdPage } from './pages/admin/DaftarMdPage'
+import { InspectionPage } from './pages/admin/InspectionPage'
 import { ManageUsersPage } from './pages/admin/ManageUsersPage'
 import { ManageLocatorsPage } from './pages/admin/ManageLocatorsPage'
 import { InventoryPage } from './pages/admin/InventoryPage'
@@ -138,13 +138,14 @@ export default function App() {
               <Route path="/admin/print-log" element={<PrintLogPage />} />
               <Route path="/admin/buat-label" element={<LocalRedirect to="/admin/labels" />} />
               <Route
-                path="/admin/md"
+                path="/admin/inspection"
                 element={
                   <ProtectedRoute adminOnly>
-                    <DaftarMdPage />
+                    <InspectionPage />
                   </ProtectedRoute>
                 }
               />
+              <Route path="/admin/md" element={<LocalRedirect to="/admin/inspection" />} />
               <Route
                 path="/admin/locators"
                 element={

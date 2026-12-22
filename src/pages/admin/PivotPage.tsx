@@ -15,7 +15,13 @@ import {
   type InventoryPivotItemRow,
   type InventoryPivotSuggestion,
 } from '../../lib/api'
+import { useToday } from '../../hooks/useToday'
 import { useVirtualRows } from '../../hooks/useVirtualRows'
+import {
+  getItemAlertLevelFromMd,
+  getPivotAlertLevel,
+  type AlertLevel,
+} from '../../lib/md'
 
 function formatNumber(value: number): string {
   return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
@@ -27,6 +33,7 @@ interface PivotDisplayRow {
   md: string
   first_in_at: string
   first_in_display: string
+  non_md_first_in_at: string | null
 }
 
 interface ExpandedLocator {
@@ -36,18 +43,9 @@ interface ExpandedLocator {
   width: number
 }
 
-function addMonths(date: Date, months: number): Date {
-  const next = new Date(date)
-  next.setMonth(next.getMonth() + months)
-  return next
-}
-
-function ageRowClass(iso: string): string {
-  const entered = new Date(iso)
-  if (Number.isNaN(entered.getTime())) return 'bg-white hover:bg-slate-50'
-  const now = Date.now()
-  if (now >= addMonths(entered, 3).getTime()) return 'bg-red-100 hover:bg-red-200'
-  if (now >= addMonths(entered, 2).getTime()) return 'bg-yellow-100 hover:bg-yellow-200'
+function alertRowClass(level: AlertLevel): string {
+  if (level === 'danger') return 'bg-red-100 hover:bg-red-200'
+  if (level === 'warning') return 'bg-yellow-100 hover:bg-yellow-200'
   return 'bg-white hover:bg-slate-50'
 }
 
@@ -60,6 +58,7 @@ export function PivotPage({
   hideHeader = false,
   suggestionsMode = 'panel',
 }: PivotPageProps = {}) {
+  const today = useToday()
   const isDropdown = suggestionsMode === 'dropdown'
   const isUserLayout = hideHeader
   const [partInput, setPartInput] = useState('')
@@ -170,6 +169,7 @@ export function PivotPage({
               md: row.md,
               first_in_at: row.first_in_at,
               first_in_display: row.first_in_display,
+              non_md_first_in_at: row.non_md_first_in_at,
             }))
           )
         } else if (partResult.status === 'fulfilled') {
@@ -181,6 +181,7 @@ export function PivotPage({
               md: row.md,
               first_in_at: row.first_in_at,
               first_in_display: row.first_in_display,
+              non_md_first_in_at: row.non_md_first_in_at,
             }))
           )
         } else {
@@ -659,6 +660,11 @@ export function PivotPage({
                             const rowIndex = virtual.start + offset
                             const isLocatorRow = resultMode === 'part'
                             const isExpanded = expanded?.locator === row.label
+                            const alertLevel = getPivotAlertLevel(
+                              row.md,
+                              row.non_md_first_in_at,
+                              today
+                            )
                             return (
                               <tr
                                 key={`${row.label}-${rowIndex}`}
@@ -667,7 +673,7 @@ export function PivotPage({
                                     ? (event) => toggleLocatorExpanded(row, event)
                                     : undefined
                                 }
-                                className={`h-10 ${ageRowClass(row.first_in_at)} ${
+                                className={`h-10 ${alertRowClass(alertLevel)} ${
                                   isLocatorRow ? 'cursor-pointer' : ''
                                 } ${isExpanded ? 'ring-1 ring-inset ring-[#1E3A8A]/40' : ''}`}
                               >
@@ -891,8 +897,14 @@ export function PivotPage({
                       </td>
                     </tr>
                   ) : (
-                    expandedItems.map((item) => (
-                      <tr key={item.id} className="h-9 bg-white hover:bg-slate-50">
+                    expandedItems.map((item) => {
+                      const itemAlert = getItemAlertLevelFromMd(
+                        item.md,
+                        item.first_in_at,
+                        today
+                      )
+                      return (
+                      <tr key={item.id} className={`h-9 ${alertRowClass(itemAlert)}`}>
                         <td
                           title={item.part}
                           className="overflow-hidden text-ellipsis border-r border-slate-200 px-4 py-1.5 font-mono text-[11px] font-bold text-slate-900 whitespace-nowrap"
@@ -913,7 +925,8 @@ export function PivotPage({
                           {item.first_in_display || '—'}
                         </td>
                       </tr>
-                    ))
+                      )
+                    })
                   )}
                 </tbody>
               </table>

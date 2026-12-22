@@ -709,16 +709,13 @@ export function InventoryPage() {
                     )}
                     {filteredRows.slice(virtual.start, virtual.end).map((row) => {
                       const isSelected = selectedIds.has(row.id)
-                      const isOld = isOlderThanMonths(row.time_at, 3)
+                      const alertLevel = getItemAlertLevelFromMd(row.md, row.time_at, today)
                       return (
                         <tr
                           key={row.id}
-                          className={`h-8 ${isOld
-                            ? 'bg-red-50 text-red-900 hover:bg-red-100'
-                            : isSelected
-                              ? 'bg-blue-50'
-                              : 'bg-white hover:bg-slate-50'
-                            } ${isSelected ? 'ring-1 ring-inset ring-[#1E3A8A]/40' : ''}`}
+                          className={`h-8 ${inventoryRowClass(alertLevel, isSelected)} ${
+                            isSelected ? 'ring-1 ring-inset ring-[#1E3A8A]/40' : ''
+                          }`}
                         >
                           <td className="border-r border-slate-200 px-2 py-1 text-center">
                             <input

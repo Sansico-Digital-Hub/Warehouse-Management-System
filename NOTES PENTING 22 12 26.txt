@@ -28,3 +28,13 @@ Print Thermal Label (sesi chat ini)
 - Tambah card Data Preview text-only berisi scan result/payload; selalu menampilkan item terakhir yang masuk queue agar terasa real-time.
 - Ubah konsep Mode RE: hapus Canonical Reprint; RE sekarang membuat label baru dengan QR + unique baru seperti Normal, tetap mencatat log RE, dan penggantian/penghapusan label lama dilakukan manual di luar sistem.
 - Update Print.md, test label/route; semua test, typecheck, dan build lolos.
+Alert MD/Non-MD & Halaman Inspection
+- Helper status alert terpusat di src/lib/md.ts (safe/warning/danger):
+  - Item ber-MD hanya mengikuti status MD (kuning 2 bulan sebelum expired, merah saat >= tanggal expired; time_at tidak dipakai).
+  - Item non-MD mengikuti umur sejak masuk (kuning >= 2 bulan, merah >= 3 bulan).
+  - Helper agregasi Pivot (multi-MD + campuran non-MD) dan klasifikasi Inspection (md_expired / non_md_old, hanya merah).
+- InventoryPage memakai getItemAlertLevelFromMd + warna merah/kuning/putih (ring seleksi & checkbox tetap).
+- Endpoint Pivot (/api/inventory/pivot & /api/inventory/pivot-locator) dan mapping API menambahkan non_md_first_in_at.
+- PivotPage memakai getPivotAlertLevel untuk baris utama dan getItemAlertLevelFromMd untuk baris hasil expand.
+- MD List diubah menjadi Inspection (/admin/inspection, redirect dari /admin/md), label navigasi diupdate di AdminLayout & ProfileDrawer.
+- Inspection memakai getInventoryListing({ scope: 'full' }) dengan tampilan tabel minimalis tanpa card/badge/placeholder/tab All, 1 tombol toggle MD dan Non MD, background merah untuk isi data, serta fitur THROW yang langsung memanggil bulkMarkItemsThrow (mempengaruhi Inventory/Pivot/Log; item kuning tidak ditampilkan).

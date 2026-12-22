@@ -50,8 +50,8 @@ const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     hoverClass: 'hover:bg-cyan-50 hover:text-cyan-800',
   },
   {
-    to: '/admin/md',
-    label: 'MD List',
+    to: '/admin/inspection',
+    label: 'Inspection',
     icon: 'event_busy',
     end: false,
     iconClass: 'text-red-600',
@@ -116,8 +116,8 @@ const SUPER_ADMIN_NAV_ITEMS: AdminNavItem[] = [
     hoverClass: 'hover:bg-cyan-50 hover:text-cyan-800',
   },
   {
-    to: '/admin/md',
-    label: 'MD List',
+    to: '/admin/inspection',
+    label: 'Inspection',
     icon: 'event_busy',
     end: false,
     iconClass: 'text-red-600',

@@ -71,7 +71,7 @@ export function ProfileDrawerProvider({ children }: { children: ReactNode }) {
     { to: '/admin/inventory', label: 'Inventory', icon: 'inventory_2', end: false },
     { to: '/admin/log', label: 'Log', icon: 'receipt_long', end: false },
     { to: '/admin/labels', label: 'Create Labels', icon: 'qr_code_2', end: false },
-    { to: '/admin/md', label: 'MD List', icon: 'event_busy', end: false },
+    { to: '/admin/inspection', label: 'Inspection', icon: 'event_busy', end: false },
     ...(user?.isSuperAdmin
       ? [{ to: '/admin/users', label: 'Manage Users', icon: 'group', end: false }]
       : []),
