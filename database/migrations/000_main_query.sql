@@ -2381,7 +2381,7 @@ values
   ('Bukti', 'Database Connect', 505)
 on conflict (part) do nothing;
 
-do '
+do $$
 declare
   v_seed    record;
   v_user_id uuid;
@@ -2417,4 +2417,4 @@ begin
           role = excluded.role,
           approved = excluded.approved;
   end loop;
-end ';
+end $$;
