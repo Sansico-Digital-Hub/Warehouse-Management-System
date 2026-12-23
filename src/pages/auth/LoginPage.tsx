@@ -4,11 +4,6 @@ import { useAuth } from '../../contexts/AuthContext'
 import { adminHomePath } from '../../lib/auth'
 import { PrintecLogo } from '../../components/PrintecLogo'
 
-const MAX_FAILED_ATTEMPTS = 5
-const LOCKOUT_SECONDS = 60
-const RATE_LIMIT_COOLDOWN_SECONDS = 300
-const LOCKOUT_KEY = 'wms.loginLockoutUntil'
-
 export function LoginPage() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -19,11 +14,6 @@ export function LoginPage() {
   const [showPassword, setShowPassword] = useState(false)
   const [errorMessage, setErrorMessage] = useState<string | null>(null)
   const [isLoading, setIsLoading] = useState(false)
-  const [failedCount, setFailedCount] = useState(0)
-  const [lockoutRemaining, setLockoutRemaining] = useState(() => {
-    const until = Number(localStorage.getItem(LOCKOUT_KEY) || 0)
-    return Math.max(0, Math.ceil((until - Date.now()) / 1000))
-  })
 
   const fromPath =
     (location.state as { from?: { pathname?: string } } | null)?.from?.pathname || ''
@@ -33,33 +23,9 @@ export function LoginPage() {
     navigate(fromPath || adminHomePath(user), { replace: true })
   }, [session, user, fromPath, navigate])
 
-  useEffect(() => {
-    if (lockoutRemaining <= 0) return
-
-    const timer = setInterval(() => {
-      setLockoutRemaining((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer)
-          localStorage.removeItem(LOCKOUT_KEY)
-          setFailedCount(0)
-          return 0
-        }
-        return prev - 1
-      })
-    }, 1000)
-
-    return () => clearInterval(timer)
-  }, [lockoutRemaining])
-
-  const startLockout = (seconds: number) => {
-    const until = Date.now() + seconds * 1000
-    localStorage.setItem(LOCKOUT_KEY, String(until))
-    setLockoutRemaining(seconds)
-  }
-
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (lockoutRemaining > 0 || isLoading) return
+    if (isLoading) return
 
     if (!nik.trim() || !password) {
       setErrorMessage('Please fill in all fields')
@@ -73,15 +39,7 @@ export function LoginPage() {
       const profile = await signIn(nik, password)
       navigate(fromPath || adminHomePath(profile), { replace: true })
     } catch (err) {
-      const nextFailed = failedCount + 1
-      setFailedCount(nextFailed)
-
       const message = err instanceof Error ? err.message : 'Sign in failed'
-      const isRateLimit = /rate limit|429|too many/i.test(message)
-
-      if (isRateLimit || nextFailed >= MAX_FAILED_ATTEMPTS) {
-        startLockout(isRateLimit ? RATE_LIMIT_COOLDOWN_SECONDS : LOCKOUT_SECONDS)
-      }
       setErrorMessage(message)
     } finally {
       setIsLoading(false)
@@ -97,13 +55,7 @@ export function LoginPage() {
           Warehouse Management System
         </h1>
 
-        {lockoutRemaining > 0 && (
-          <div className="mt-4 w-full rounded-xl bg-[#FEE2E2] p-3 text-xs font-semibold text-[#DC2626] text-center">
-            Wait {lockoutRemaining}s before trying again.
-          </div>
-        )}
-
-        {errorMessage && lockoutRemaining <= 0 && (
+        {errorMessage && (
           <div className="mt-4 w-full rounded-xl bg-[#FEE2E2] p-3 text-xs font-semibold text-[#DC2626] flex items-center justify-center gap-1.5">
             <span className="material-symbols-outlined text-base">error</span>
             <span>{errorMessage}</span>
@@ -122,7 +74,7 @@ export function LoginPage() {
               spellCheck={false}
               value={nik}
               onChange={(e) => setNik(e.target.value)}
-              disabled={isLoading || lockoutRemaining > 0}
+              disabled={isLoading}
             />
           </div>
 
@@ -136,7 +88,7 @@ export function LoginPage() {
                 autoComplete="current-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                disabled={isLoading || lockoutRemaining > 0}
+                disabled={isLoading}
               />
               <button
                 type="button"
@@ -152,7 +104,7 @@ export function LoginPage() {
 
           <button
             type="submit"
-            disabled={isLoading || lockoutRemaining > 0}
+            disabled={isLoading}
             className="w-full h-12 mt-2 bg-[#1E3A8A] hover:bg-[#1e40af] text-white font-semibold text-sm rounded-xl transition active:scale-[0.98] shadow-sm flex items-center justify-center gap-2"
           >
             {isLoading ? (

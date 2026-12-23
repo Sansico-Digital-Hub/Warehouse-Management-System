@@ -108,29 +108,6 @@ async function getProfile(userId: string): Promise<ProfileRow | null> {
   })
 }
 
-async function countRecentFailures(identifier: string): Promise<number> {
-  const { rows } = await withApi((client) =>
-    client.query<{ count: string }>(
-      `select count(*)::text as count
-         from public.login_attempts
-        where identifier = $1
-          and succeeded = false
-          and created_at > now() - make_interval(mins => $2)`,
-      [identifier, config.loginWindowMinutes]
-    )
-  )
-  return Number(rows[0]?.count ?? 0)
-}
-
-async function recordAttempt(identifier: string, succeeded: boolean): Promise<void> {
-  await withApi((client) =>
-    client.query(
-      'insert into public.login_attempts (identifier, succeeded) values ($1, $2)',
-      [identifier, succeeded]
-    )
-  )
-}
-
 async function issueSession(
   reply: FastifyReply,
   request: FastifyRequest,
@@ -155,29 +132,17 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   app.post('/api/auth/login', async (request, reply) => {
     const body = loginSchema.parse(request.body)
     const nik = normalizeNik(body.nik)
-    const identifier = `${nik}|${request.ip}`
-
-    if ((await countRecentFailures(identifier)) >= config.loginMaxFailures) {
-      throw new ApiError(
-        429,
-        'Terlalu banyak percobaan login. Tunggu beberapa menit lalu coba lagi.',
-        'RATE_LIMITED'
-      )
-    }
 
     const credentials = await getCredentials(nik)
     if (!credentials) {
-      await recordAttempt(identifier, false)
       throw new ApiError(401, 'Invalid NIK or password.', 'INVALID_CREDENTIALS')
     }
 
     if (!(await verifyPassword(body.password, credentials.password_hash))) {
-      await recordAttempt(identifier, false)
       throw new ApiError(401, 'Invalid NIK or password.', 'INVALID_CREDENTIALS')
     }
 
     if (!credentials.approved) {
-      await recordAttempt(identifier, false)
       throw new ApiError(
         403,
         'Your account is not approved yet. Wait for admin approval.',
@@ -194,8 +159,6 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
         ])
       )
     }
-
-    await recordAttempt(identifier, true)
 
     const profile = await getProfile(credentials.user_id)
     const user = publicUser(profile ?? credentials)
