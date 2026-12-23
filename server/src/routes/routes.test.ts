@@ -385,7 +385,6 @@ describe('API route integration & role matrix', () => {
         keterangan: 'Moved from A1-01 to B2-01',
         unique_code: 'NER-001',
         md_date: null,
-        is_manual: false,
         created_at: '2026-12-01T02:00:00.000Z',
       },
     ]
@@ -522,7 +521,6 @@ describe('API route integration & role matrix', () => {
         last_item_name: 'PART-A',
         last_updated: '2026-12-20T00:00:00.000Z',
         expired_count: '1',
-        manual_count: '0',
         max_capacity: '100',
         used_capacity: '50',
         available_capacity: '50',
@@ -544,7 +542,6 @@ describe('API route integration & role matrix', () => {
         distinct_item_count: 2,
         total_qty: 50,
         expired_count: 1,
-        manual_count: 0,
         max_capacity: 100,
         used_capacity: 50,
         available_capacity: 50,
@@ -558,8 +555,8 @@ describe('API route integration & role matrix', () => {
     expect(calledSql).toContain('i.qty > 0')
   })
 
-  it('restricts manual item creation to admin roles', async () => {
-    for (const role of ['staff', 'user-desktop']) {
+  it('removes manual item creation endpoints for all roles', async () => {
+    for (const role of ['admin', 'staff', 'user-desktop']) {
       const cookie = await cookieFor(role)
 
       const restRes = await app.inject({
@@ -572,8 +569,7 @@ describe('API route integration & role matrix', () => {
           qty: 5,
         },
       })
-      expect(restRes.statusCode).toBe(403)
-      expect(restRes.json().code).toBe('FORBIDDEN')
+      expect(restRes.statusCode).toBe(404)
 
       const rpcRes = await app.inject({
         method: 'POST',
@@ -585,8 +581,7 @@ describe('API route integration & role matrix', () => {
           p_qty: 5,
         },
       })
-      expect(rpcRes.statusCode).toBe(403)
-      expect(rpcRes.json().code).toBe('FORBIDDEN')
+      expect(rpcRes.statusCode).toBe(404)
     }
   })
 })

@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { ApiError, mapPgError } from '../errors.js'
 import { withUser } from '../db.js'
-import { authUser, requireAdmin, requireOperational } from '../auth/middleware.js'
+import { authUser, requireOperational } from '../auth/middleware.js'
 
 const idParams = z.object({ id: z.string().uuid() })
 const locatorParams = z.object({ locatorId: z.string().uuid() })
@@ -11,7 +11,6 @@ const updateItemSchema = z.object({
   item_name: z.string().trim().min(1).optional(),
   qty: z.number().int().nonnegative().optional(),
   md_date: z.string().nullable().optional(),
-  is_manual: z.boolean().optional(),
 })
 
 const bulkDeleteSchema = z.object({ ids: z.array(z.string().uuid()).min(1) })
@@ -78,13 +77,6 @@ const scanItemSchema = z.object({
   qty: z.number().int().positive(),
   mdDate: z.string().nullable().optional(),
   uniqueCode: z.string().trim().nullable().optional(),
-})
-
-const manualItemSchema = z.object({
-  locatorId: z.string().uuid(),
-  itemName: z.string().trim().min(1),
-  qty: z.number().int().positive(),
-  mdDate: z.string().nullable().optional(),
 })
 
 const activeUniqueQuery = z.object({ unique: z.string().trim().min(1) })
@@ -161,7 +153,6 @@ const ITEM_COLUMNS: Record<string, string> = {
   item_name: 'item_name',
   qty: 'qty',
   md_date: 'md_date',
-  is_manual: 'is_manual',
 }
 
 function parseFilterValues(raw: string | undefined): string[] | null {
@@ -219,7 +210,6 @@ const inventoryBaseCte = `
       i.unique_id as unique_code,
       i.md_date,
       ${itemMdSql()} as md,
-      i.is_manual,
       ${inventoryTimeExpr} as created_at,
       ${timeDisplaySql(inventoryTimeExpr)} as time_text
     from public.items i
@@ -310,7 +300,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     const { rows } = await withUser(user.id, (client) =>
       client.query(
         `select i.id, i.locator_id, i.item_name, i.unique_id, i.qty,
-                i.md_date, i.is_manual, i.status, i.created_at,
+                i.md_date, i.status, i.created_at,
                 case when l.id is null then null
                      else json_build_object('code', l.code)
                 end as locators
@@ -360,7 +350,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     const { rows } = await withUser(user.id, (client) =>
       client.query(
         `select i.id, i.item_name, i.qty, i.unique_id, i.created_at,
-                i.keterangan, i.md_date, i.is_manual, i.user_nik, i.user_name,
+                i.keterangan, i.md_date, i.user_nik, i.user_name,
                 json_build_object('code', l.code) as locators
            from public.items i
            left join public.locators l on l.id = i.locator_id
@@ -620,20 +610,6 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows[0] ?? null
   })
 
-  app.post('/api/items/manual', { preHandler: requireAdmin }, async (request) => {
-    const body = manualItemSchema.parse(request.body)
-    const user = authUser(request)
-    const { rows } = await withUser(user.id, (client) =>
-      client.query('select * from public.create_manual_item($1, $2, $3, $4)', [
-        body.locatorId,
-        body.itemName,
-        body.qty,
-        body.mdDate ?? null,
-      ])
-    )
-    return rows[0] ?? null
-  })
-
   app.get('/api/items/active-by-unique', { preHandler: requireOperational }, async (request) => {
     const query = activeUniqueQuery.parse(request.query)
     const user = authUser(request)
@@ -715,7 +691,6 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
            unique_code,
            md_date,
            md,
-           is_manual,
            created_at
          from listing
          ${whereClause}

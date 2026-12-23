@@ -1,7 +1,6 @@
 export interface MdItemLike {
   item_name: string
   unique_id: string | null
-  is_manual?: boolean
   md_date: string | null
 }
 
@@ -23,7 +22,7 @@ const MMYY_TAG_RE = /(?:^|\s)((0[1-9]|1[0-2])(\d{2}))$/
 
 /**
  * Extracts trailing 4-digit MMYY manufacture tag from item_name (e.g. "HXH20-4B12 1026" -> "1026").
- * Falls back to MMYY from md_date for manual items.
+ * Falls back to MMYY from md_date when no suffix tag is present.
  * Numbers shorter/longer than 4 digits or without valid MM (01-12) return null.
  */
 export function getMdToken(item: MdItemLike): string | null {
@@ -244,17 +243,6 @@ export function getInspectionCategoryFromMd(
     return getMdAlertLevelFromTokens(md, today) === 'danger' ? 'md_expired' : null
   }
   return getEntryAlertLevel(entryAt, today) === 'danger' ? 'non_md_old' : null
-}
-
-export function isManualItem(item: MdItemLike): boolean {
-  if (item.is_manual === true) return true
-  if (item.is_manual === undefined && item.unique_id === null) return true
-  const uniqueId = (item.unique_id ?? '').toUpperCase()
-  return (
-    uniqueId.startsWith('MANUAL-') ||
-    uniqueId.startsWith('-VACUM') ||
-    item.item_name.toLowerCase().includes('manual')
-  )
 }
 
 export function toIsoDate(date: Date): string {

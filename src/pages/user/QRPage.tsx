@@ -13,7 +13,6 @@ import {
   formatMdMonth,
   getMdDate,
   isExpired,
-  isManualItem,
 } from '../../lib/md'
 import { useToday } from '../../hooks/useToday'
 import { useThermalPrint } from '../../hooks/useThermalPrint'
@@ -207,18 +206,17 @@ export function QRPage() {
 
     let skipped = 0
     const printable = items.map((item) => {
-      const manual = isManualItem(item)
       const inBom =
         bomParts.size === 0 || bomParts.has(item.item_name.trim().toUpperCase())
-      if (!manual && !inBom) skipped += 1
+      if (!inBom) skipped += 1
 
       const mdDate = getMdDate(item, today)
       const unique = freshUniques[item.id]
       return {
         item_name: item.item_name,
         qty: item.qty,
-        unique_id: manual || !inBom ? null : unique,
-        payload: manual || !inBom ? undefined : buildQrPayload(item, unique),
+        unique_id: !inBom ? null : unique,
+        payload: !inBom ? undefined : buildQrPayload(item, unique),
         md_label: mdDate ? formatMdMonth(mdDate) : null,
         expired: isExpired(item, today),
       }
@@ -354,7 +352,6 @@ export function QRPage() {
         >
           {items.map((item) => {
             const expired = isExpired(item, today)
-            const manual = isManualItem(item)
             const mdDateValue = getMdDate(item, today)
             const qrPayload = buildQrPayload(
               item,
@@ -382,26 +379,12 @@ export function QRPage() {
                     </div>
                   )}
 
-                  {!manual ? (
-                    <div className="flex aspect-square w-52 items-center justify-center rounded-lg bg-white p-1.5 sm:w-56">
-                      <CrispQRCode
-                        payload={qrPayload}
-                        className="h-full w-full"
-                      />
-                    </div>
-                  ) : (
-                    <div className="flex aspect-square w-52 flex-col items-center justify-center rounded-xl border-2 border-dashed border-slate-300 bg-white p-4 text-center sm:w-56">
-                      <span className="material-symbols-rounded text-4xl text-slate-300">
-                        qr_code_2
-                      </span>
-                      <p className="mt-2 text-sm font-bold text-[#0F172A]">
-                        No QR Scan
-                      </p>
-                      <p className="mt-1 text-[11px] text-[#475569]">
-                        Manual item has no QR label.
-                      </p>
-                    </div>
-                  )}
+                  <div className="flex aspect-square w-52 items-center justify-center rounded-lg bg-white p-1.5 sm:w-56">
+                    <CrispQRCode
+                      payload={qrPayload}
+                      className="h-full w-full"
+                    />
+                  </div>
 
                   {/* Item Label, Code & Qty Pill */}
                   <div className="flex w-full items-center justify-between gap-2 border-t border-[#E2E8F0] pt-3">
@@ -413,20 +396,13 @@ export function QRPage() {
                         {item.item_name}
                       </h2>
                       <p className="truncate font-mono text-[11px] font-medium text-[#475569]">
-                        {manual ? 'Manual entry' : qrPayload}
+                        {qrPayload}
                       </p>
-                      {(manual || mdDateValue) && (
+                      {mdDateValue && (
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {manual && (
-                            <span className="inline-block rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                              Manual
-                            </span>
-                          )}
-                          {mdDateValue && (
-                            <span className="font-mono text-[10px] font-medium text-[#475569]">
-                              MD: {formatMdMonth(mdDateValue)}
-                            </span>
-                          )}
+                          <span className="font-mono text-[10px] font-medium text-[#475569]">
+                            MD: {formatMdMonth(mdDateValue)}
+                          </span>
                         </div>
                       )}
                     </div>

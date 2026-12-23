@@ -137,19 +137,16 @@ export function AdminPage() {
     let totalItems = 0
     let totalQty = 0
     let expiredCount = 0
-    let manualCount = 0
     for (const loc of locators) {
       totalItems += loc.item_count
       totalQty += loc.total_qty
       expiredCount += loc.expired_count
-      manualCount += loc.manual_count
     }
     return {
       totalLocators: locators.length,
       totalItems,
       totalQty,
       expiredCount,
-      manualCount,
     }
   }, [locators])
 
@@ -323,13 +320,18 @@ export function AdminPage() {
         )}
 
         {/* ─── Summary metrics ───────────────────────────────────── */}
-        <section aria-label="Warehouse Summary" className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+        <section aria-label="Warehouse Summary" className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between gap-3 shadow-xs">
             <div className="min-w-0">
               <p className="text-xs font-semibold text-slate-500">Total Locators</p>
-              <p className="text-2xl font-bold text-[#1E3A8A] font-mono mt-1">
-                {statsSummary.totalLocators}
-              </p>
+              <div className="flex items-center gap-1.5 mt-1">
+                <p className="text-2xl font-bold text-[#1E3A8A] font-mono">
+                  {statsSummary.totalLocators}
+                </p>
+                {lastSyncTime && (
+                  <span className="text-[10px] text-slate-400 font-mono">({lastSyncTime})</span>
+                )}
+              </div>
             </div>
             <div className="w-10 h-10 rounded-xl bg-blue-50 text-[#1E3A8A] flex items-center justify-center shrink-0">
               <span className="material-symbols-outlined text-xl">folder</span>
@@ -369,21 +371,6 @@ export function AdminPage() {
             </div>
             <div className="w-10 h-10 rounded-xl bg-red-600 text-white flex items-center justify-center shrink-0 shadow-xs">
               <span className="material-symbols-outlined text-xl">event_busy</span>
-            </div>
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-2xl p-4 flex items-center justify-between gap-3 shadow-xs col-span-2 sm:col-span-1">
-            <div className="min-w-0">
-              <p className="text-xs font-semibold text-slate-500">Manual Input</p>
-              <div className="flex items-center gap-1.5 mt-1">
-                <p className="text-2xl font-bold text-slate-900 font-mono">{statsSummary.manualCount}</p>
-                {lastSyncTime && (
-                  <span className="text-[10px] text-slate-400 font-mono">({lastSyncTime})</span>
-                )}
-              </div>
-            </div>
-            <div className="w-10 h-10 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center shrink-0">
-              <span className="material-symbols-outlined text-xl">edit_note</span>
             </div>
           </div>
         </section>

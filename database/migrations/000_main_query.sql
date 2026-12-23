@@ -214,7 +214,6 @@ create table public.items (
   item_name     text        not null,
   qty           integer     not null check (qty >= 0),
   unique_id     text,
-  is_manual     boolean     not null default false,
   md_date       date,
   user_nik      text,
   user_name     text,
@@ -227,8 +226,7 @@ create table public.items (
   throw_reason  text,
   created_at    timestamptz not null default now(),
   updated_at    timestamptz not null default now(),
-  deleted_at    timestamptz,
-  constraint items_manual_has_no_unique_id check (not is_manual or unique_id is null)
+  deleted_at    timestamptz
 );
 
 create index idx_items_locator_item_active
@@ -1026,7 +1024,6 @@ returns table (
   last_item_name     text,
   last_updated       timestamptz,
   expired_count      bigint,
-  manual_count       bigint,
   max_capacity       integer,
   used_capacity      bigint,
   available_capacity bigint
@@ -1054,15 +1051,6 @@ as $$
       where i.status = 'in_storage'
         and public.get_item_md_expiry_date(i.item_name, i.md_date) <= current_date
     )                       as expired_count,
-    count(i.id) filter (
-      where i.status = 'in_storage'
-        and (
-          i.is_manual
-          or upper(coalesce(i.unique_id, '')) like 'MANUAL-%'
-          or upper(coalesce(i.unique_id, '')) like '%-VACUM%'
-          or lower(i.item_name) like '%manual%'
-        )
-    )                       as manual_count,
     l.max_capacity,
     coalesce(sum(i.qty) filter (where i.status = 'in_storage'), 0) as used_capacity,
     (l.max_capacity - coalesce(sum(i.qty) filter (where i.status = 'in_storage'), 0)) as available_capacity
@@ -1085,7 +1073,6 @@ returns table (
   keterangan  text,
   unique_code text,
   md_date     date,
-  is_manual   boolean,
   created_at  timestamptz
 )
 language sql
@@ -1119,7 +1106,6 @@ as $$
     i.keterangan,
     i.unique_id,
     i.md_date,
-    i.is_manual,
     coalesce(fi.occurred_at, i.created_at) as created_at
   from public.items i
   left join public.locators l on l.id = i.locator_id
@@ -1300,9 +1286,9 @@ begin
     returning * into v_result;
   else
     insert into public.items (
-      locator_id, item_name, qty, unique_id, is_manual, md_date, keterangan
+      locator_id, item_name, qty, unique_id, md_date, keterangan
     ) values (
-      p_locator_id, p_item_name, p_qty, nullif(v_unique, ''), false, p_md_date, null
+      p_locator_id, p_item_name, p_qty, nullif(v_unique, ''), p_md_date, null
     )
     returning * into v_result;
   end if;
@@ -1316,70 +1302,6 @@ begin
       'part', p_item_name,
       'qty', p_qty,
       'unique_code', nullif(v_unique, ''),
-      'locator', v_to_locator.code
-    ),
-    now(),
-    public.current_user_id()
-  );
-
-  return v_result;
-end;
-$$;
-
-create function public.create_manual_item(
-  p_locator_id uuid,
-  p_item_name  text,
-  p_qty        integer,
-  p_md_date    date default null
-)
-returns public.items
-language plpgsql
-security definer
-set search_path = public
-as $$
-declare
-  v_to_locator public.locators%rowtype;
-  v_result     public.items%rowtype;
-  v_used       integer;
-begin
-  if not public.is_approved() then
-    raise exception 'Access denied: account not approved';
-  end if;
-
-  if p_qty is null or p_qty <= 0 then
-    raise exception 'Quantity must be greater than zero';
-  end if;
-
-  select * into v_to_locator
-  from public.locators
-  where id = p_locator_id and deleted_at is null
-  for update;
-
-  if not found then
-    raise exception 'Target locator not found or inactive';
-  end if;
-
-  v_used := public.locator_occupancy(p_locator_id);
-  if v_used + p_qty > v_to_locator.max_capacity then
-    raise exception 'Target locator is at full capacity';
-  end if;
-
-  insert into public.items (
-    locator_id, item_name, qty, unique_id, is_manual, md_date
-  ) values (
-    p_locator_id, p_item_name, p_qty, null, true, p_md_date
-  )
-  returning * into v_result;
-
-  insert into public.log_entry (
-    event_type, week_ending, payload, occurred_at, created_by
-  ) values (
-    'IN',
-    public.current_week_ending(),
-    jsonb_build_object(
-      'part', p_item_name,
-      'qty', p_qty,
-      'unique_code', null,
       'locator', v_to_locator.code
     ),
     now(),
@@ -1510,10 +1432,10 @@ begin
       where id = v_dest_item.id;
     else
       insert into public.items (
-        locator_id, item_name, qty, unique_id, is_manual, md_date,
+        locator_id, item_name, qty, unique_id, md_date,
         user_nik, user_name, status, keterangan, created_at
       ) values (
-        p_to_locator_id, v_item.item_name, p_qty, null, v_item.is_manual, v_item.md_date,
+        p_to_locator_id, v_item.item_name, p_qty, null, v_item.md_date,
         v_user_nik, v_user_name, 'in_storage', v_move_note, v_item.created_at
       );
     end if;
@@ -2379,7 +2301,6 @@ revoke all on function public.get_locator_summary() from public, anon;
 revoke all on function public.get_inventory_listing() from public, anon;
 revoke all on function public.find_active_item_by_unique(text) from public, anon;
 revoke all on function public.scan_item(uuid, text, integer, date, text) from public, anon;
-revoke all on function public.create_manual_item(uuid, text, integer, date) from public, anon;
 revoke all on function public.relocate_item(uuid, uuid, integer, text) from public, anon;
 revoke all on function public.create_scan_pending(text, text, integer, text, uuid, text, text, text, uuid) from public, anon;
 revoke all on function public.submit_scan(uuid) from public, anon;
@@ -2428,7 +2349,6 @@ grant execute on function public.get_locator_summary() to authenticated;
 grant execute on function public.get_inventory_listing() to authenticated;
 grant execute on function public.find_active_item_by_unique(text) to authenticated;
 grant execute on function public.scan_item(uuid, text, integer, date, text) to authenticated;
-grant execute on function public.create_manual_item(uuid, text, integer, date) to authenticated;
 grant execute on function public.relocate_item(uuid, uuid, integer, text) to authenticated;
 grant execute on function public.create_scan_pending(text, text, integer, text, uuid, text, text, text, uuid) to authenticated;
 grant execute on function public.submit_scan(uuid) to authenticated;

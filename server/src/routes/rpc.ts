@@ -31,11 +31,6 @@ const RPC_MAP: Record<string, RpcSpec> = {
     mode: 'rows',
     roles: OPERATIONAL_ROLES,
   },
-  create_manual_item: {
-    args: ['p_locator_id', 'p_item_name', 'p_qty', 'p_md_date'],
-    mode: 'rows',
-    roles: ADMIN_ROLES,
-  },
   find_active_item_by_unique: {
     args: ['p_unique'],
     mode: 'rows',
@@ -118,7 +113,6 @@ export async function rpcRoutes(app: FastifyInstance): Promise<void> {
           item_count: Number(row.item_count ?? 0),
           total_qty: Number(row.total_qty ?? 0),
           expired_count: Number(row.expired_count ?? 0),
-          manual_count: Number(row.manual_count ?? 0),
           max_capacity: Number(row.max_capacity ?? 0),
           used_capacity: Number(row.used_capacity ?? 0),
           available_capacity: Number(row.available_capacity ?? 0),

@@ -77,7 +77,6 @@ export interface Database {
           item_name: string
           qty: number
           unique_id: string | null
-          is_manual: boolean
           md_date: string | null
           user_nik: string | null
           user_name: string | null
@@ -97,7 +96,6 @@ export interface Database {
           item_name: string
           qty: number
           unique_id?: string | null
-          is_manual?: boolean
           md_date?: string | null
           user_nik?: string | null
           user_name?: string | null
@@ -117,7 +115,6 @@ export interface Database {
           item_name?: string
           qty?: number
           unique_id?: string | null
-          is_manual?: boolean
           md_date?: string | null
           user_nik?: string | null
           user_name?: string | null
@@ -469,7 +466,6 @@ export interface Database {
           last_item_name: string | null
           last_updated: string
           expired_count: number
-          manual_count: number
           max_capacity: number
           used_capacity: number
           available_capacity: number
@@ -491,15 +487,6 @@ export interface Database {
           p_qty: number
           p_md_date?: string | null
           p_unique?: string | null
-        }
-        Returns: Database['public']['Tables']['items']['Row']
-      }
-      create_manual_item: {
-        Args: {
-          p_locator_id: string
-          p_item_name: string
-          p_qty: number
-          p_md_date?: string | null
         }
         Returns: Database['public']['Tables']['items']['Row']
       }
@@ -575,7 +562,6 @@ export interface Database {
           keterangan: string | null
           unique_code: string | null
           md_date: string | null
-          is_manual: boolean
           created_at: string
         }>
       }

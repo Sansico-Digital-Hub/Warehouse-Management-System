@@ -39,5 +39,7 @@ database/qr/Trx_Current.xml
 database/Query data/import_trx_current.sql
 database/qr/Query data.zip
 laporan progress/
+database/
+
 
 

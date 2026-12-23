@@ -368,7 +368,7 @@ export function InventoryPage() {
       Unique: row.unique_code,
       Locator: row.locator,
       Time: row.time,
-      Notes: row.keterangan || (row.is_manual ? 'Manual Input' : 'Handheld Scan'),
+      Notes: row.keterangan || 'Handheld Scan',
       MD: row.md,
       Status: 'Active',
       NIK: '',

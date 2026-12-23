@@ -22,7 +22,6 @@ import {
   formatMdMonth,
   getMdDate,
   isExpired,
-  isManualItem,
   toIsoDate,
 } from '../../lib/md'
 import { useOnlineStatus } from '../../hooks/useOnlineStatus'
@@ -95,7 +94,7 @@ export function LocatorPage() {
   const [isCameraActive, setIsCameraActive] = useState(false)
   const html5QrCodeRef = useRef<Html5Qrcode | null>(null)
 
-  // Pending queue for offline / network failure scans and manual items
+  // Pending queue for offline / network failure scans
   const storageKey = useMemo(() => `locator_pending_v2_${id}`, [id])
   const [pendingQueue, setPendingQueue] = useState<PendingEntry[]>(() => {
     try {
@@ -108,7 +107,6 @@ export function LocatorPage() {
       >
       const entries: PendingEntry[] = []
       for (const entry of parsed) {
-        if (entry.kind === 'manual') continue
         if (!entry.scan) continue
         entries.push({
           kind: 'scan',
@@ -311,7 +309,7 @@ export function LocatorPage() {
     }
 
     const mdDateValue = getMdDate(
-      { item_name, unique_id: unique_id ?? null, is_manual: false, md_date: null },
+      { item_name, unique_id: unique_id ?? null, md_date: null },
       new Date()
     )
     const mdDate = mdDateValue ? toIsoDate(mdDateValue) : null
@@ -688,7 +686,6 @@ export function LocatorPage() {
             {items.map((item) => {
               const isJustAdded = item.id === justAddedId
               const expired = isExpired(item, today)
-              const manual = isManualItem(item)
               const mdDateValue = getMdDate(item, today)
 
               return (
@@ -710,14 +707,9 @@ export function LocatorPage() {
                       >
                         {item.item_name}
                       </h3>
-                      {manual && (
-                        <span className="rounded-full bg-slate-200 px-2 py-0.5 text-[10px] font-bold text-slate-700">
-                          Manual
-                        </span>
-                      )}
                     </div>
                     <p className="font-mono text-[11px] text-ink-secondary truncate">
-                      {manual ? 'Manual entry' : (item.unique_id ?? 'Canonical Part QR')}
+                      {item.unique_id ?? 'Canonical Part QR'}
                     </p>
                     {mdDateValue && (
                       <p className="mt-0.5 font-mono text-[10px] text-ink-muted">

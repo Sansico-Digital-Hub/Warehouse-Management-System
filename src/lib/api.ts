@@ -26,7 +26,6 @@ export interface LocatorSummary {
   last_item_name: string | null
   last_updated: string
   expired_count: number
-  manual_count: number
   max_capacity: number
   used_capacity: number
   available_capacity: number
@@ -164,20 +163,6 @@ export async function createItem(
   })
 }
 
-export async function createManualItem(
-  locatorId: string,
-  itemName: string,
-  qty: number,
-  mdDate: string | null
-): Promise<Item> {
-  return http.post<Item>('/api/items/manual', {
-    locatorId,
-    itemName,
-    qty,
-    mdDate,
-  })
-}
-
 export async function updateItemQty(id: string, qty: number): Promise<Item> {
   return http.patch<Item>(`/api/items/${id}`, { qty })
 }
@@ -207,7 +192,6 @@ export async function updateItem(
     item_name: string
     qty: number
     md_date?: string | null
-    is_manual?: boolean
   }
 ): Promise<Item> {
   const payload: Record<string, unknown> = {
@@ -215,7 +199,6 @@ export async function updateItem(
     qty: fields.qty,
   }
   if (fields.md_date !== undefined) payload.md_date = fields.md_date
-  if (fields.is_manual !== undefined) payload.is_manual = fields.is_manual
 
   return http.patch<Item>(`/api/items/${id}`, payload)
 }
@@ -500,7 +483,6 @@ export interface InventoryListingRow {
   keterangan: string
   md: string
   unique_code: string
-  is_manual: boolean
   time: string
   time_at: string
 }
@@ -514,7 +496,6 @@ interface InventoryListingRaw {
   keterangan: string | null
   md_date: string | null
   unique_code: string | null
-  is_manual: boolean
   created_at: string
 }
 
@@ -559,7 +540,6 @@ export async function getInventoryListing(
         md_date: row.md_date ?? null,
       }) ?? '',
     unique_code: row.unique_code ?? '',
-    is_manual: row.is_manual,
     time: formatExportTime(row.created_at),
     time_at: row.created_at,
   }))

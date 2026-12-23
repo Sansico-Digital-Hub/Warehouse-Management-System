@@ -15,7 +15,6 @@ import {
   getMdUsableUntilDate,
   getPivotAlertLevel,
   isExpired,
-  isManualItem,
   parseMdTag,
   withMdSuffix,
   type MdItemLike,
@@ -26,7 +25,6 @@ function item(overrides: Partial<MdItemLike> = {}): MdItemLike {
   return {
     item_name: 'JJN62-4B10',
     unique_id: 'NER-WH26102300280084',
-    is_manual: false,
     md_date: null,
     ...overrides,
   }
@@ -147,32 +145,6 @@ describe('alert levels', () => {
   })
 })
 
-describe('isManualItem', () => {
-  it('detects the explicit manual flag', () => {
-    expect(isManualItem(item({ is_manual: true }))).toBe(true)
-  })
-
-  it('does not treat scanned canonical items with null unique_id as manual', () => {
-    expect(isManualItem(item({ unique_id: null, is_manual: false }))).toBe(false)
-  })
-
-  it('detects legacy missing unique_id when is_manual flag is omitted', () => {
-    expect(
-      isManualItem({ item_name: 'JJN62-4B10', unique_id: null, md_date: null })
-    ).toBe(true)
-  })
-
-  it('still recognises legacy manual prefixes', () => {
-    expect(isManualItem(item({ unique_id: 'MANUAL-123' }))).toBe(true)
-    expect(isManualItem(item({ unique_id: '-VACUM-1' }))).toBe(true)
-    expect(isManualItem(item({ item_name: 'ITEM manual' }))).toBe(true)
-  })
-
-  it('does not flag normal scanned items', () => {
-    expect(isManualItem(item())).toBe(false)
-  })
-})
-
 describe('formatMdDate & formatMdMonth', () => {
   it('formats with year by default', () => {
     expect(formatMdDate(new Date(2026, 0, 5))).toBe('05/01/2026')
@@ -208,13 +180,12 @@ describe('getMdToken', () => {
     expect(getMdToken(item({ item_name: 'HXH20-4B12 1326' }))).toBeNull()
   })
 
-  it('falls back to MMYY from md_date for manual items', () => {
+  it('falls back to MMYY from md_date when no suffix tag is present', () => {
     expect(
       getMdToken(
         item({
           item_name: 'Label Polos',
           unique_id: null,
-          is_manual: true,
           md_date: '2026-10-03',
         })
       )
@@ -227,7 +198,6 @@ describe('getMdToken', () => {
         item({
           item_name: 'Label Polos',
           unique_id: null,
-          is_manual: true,
           md_date: null,
         })
       )
@@ -277,7 +247,6 @@ describe('mapExportRow', () => {
         locators: { code: 'B2-01' },
         created_at: sampleDate,
         keterangan: 'Moved from A1-01 to B2-01',
-        is_manual: false,
         md_date: '2026-09-01',
         user_nik: 'MG057',
         user_name: 'Dani',
@@ -311,7 +280,7 @@ describe('mapExportRow', () => {
     })
   })
 
-  it('maps item 1026 in Dec 2026, items without MD, and manual items without MD as Active', () => {
+  it('maps item 1026 in Dec 2026 and items without MD as Active', () => {
     const active1026 = mapExportRow(
       {
         item_name: 'HXH20-4B12 1026',
@@ -320,7 +289,6 @@ describe('mapExportRow', () => {
         locators: { code: 'C1-01' },
         created_at: sampleDate,
         keterangan: null,
-        is_manual: false,
         md_date: '2026-10-01',
         user_nik: 'ST01',
         user_name: 'Budi',
@@ -338,7 +306,6 @@ describe('mapExportRow', () => {
         locators: { code: 'A1-01' },
         created_at: sampleDate,
         keterangan: null,
-        is_manual: false,
         md_date: null,
         user_nik: 'ST01',
         user_name: 'Budi',
@@ -349,23 +316,22 @@ describe('mapExportRow', () => {
     expect(emptyMd.Status).toBe('Active')
     expect(emptyMd.Notes).toBe('')
 
-    const manualNoMd = mapExportRow(
+    const noMdOut = mapExportRow(
       {
-        item_name: 'Manual Item No MD',
+        item_name: 'Item No MD',
         qty: 25,
         unique_id: null,
         locators: { code: 'A1-02' },
         created_at: sampleDate,
         keterangan: 'OUT',
-        is_manual: true,
         md_date: null,
         user_nik: 'ST01',
         user_name: 'Budi',
       },
       dec10
     )
-    expect(manualNoMd.MD).toBe('')
-    expect(manualNoMd.Status).toBe('Active')
-    expect(manualNoMd.Notes).toBe('OUT')
+    expect(noMdOut.MD).toBe('')
+    expect(noMdOut.Status).toBe('Active')
+    expect(noMdOut.Notes).toBe('OUT')
   })
 })
