@@ -2457,10 +2457,11 @@ values
   ('HCK68-4B10', 'Collar Kit 4B10', 500),
   ('BRG11024', 'Bearing Set 11024', 500),
   ('HGR09-MA10', 'Gear Ring MA10', 500),
-  ('GJL61-RA10', 'Joint Lever RA10', 500)
+  ('GJL61-RA10', 'Joint Lever RA10', 500),
+  ('Bukti', 'Database Connect', 505)
 on conflict (part) do nothing;
 
-do $$
+do '
 declare
   v_seed    record;
   v_user_id uuid;
@@ -2496,4 +2497,4 @@ begin
           role = excluded.role,
           approved = excluded.approved;
   end loop;
-end $$;
+end ';
