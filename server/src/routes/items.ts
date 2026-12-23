@@ -2,7 +2,7 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { ApiError, mapPgError } from '../errors.js'
 import { withUser } from '../db.js'
-import { authUser, requireOperational } from '../auth/middleware.js'
+import { authUser, requireAdmin, requireOperational } from '../auth/middleware.js'
 
 const idParams = z.object({ id: z.string().uuid() })
 const locatorParams = z.object({ locatorId: z.string().uuid() })
@@ -620,7 +620,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows[0] ?? null
   })
 
-  app.post('/api/items/manual', { preHandler: requireOperational }, async (request) => {
+  app.post('/api/items/manual', { preHandler: requireAdmin }, async (request) => {
     const body = manualItemSchema.parse(request.body)
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>

@@ -21,6 +21,7 @@ export interface LocatorSummary {
   code: string
   description: string | null
   item_count: number
+  distinct_item_count: number
   total_qty: number
   last_item_name: string | null
   last_updated: string

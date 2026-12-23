@@ -33,3 +33,8 @@ researchProposal/
 # OS
 .DS_Store
 Thumbs.db
+
+# Large database dumps — keep local only, never commit
+database/qr/Trx_Current.xml
+database/Query data/import_trx_current.sql
+database/qr/Query data.zip

@@ -508,4 +508,85 @@ describe('API route integration & role matrix', () => {
       expect(res.json().code).toBe('FORBIDDEN')
     }
   })
+
+  it('returns distinct_item_count alongside item_count on locator summaries', async () => {
+    const staffCookie = await cookieFor('staff')
+    const sampleRows = [
+      {
+        id: TARGET_ID,
+        code: 'A1-01',
+        description: 'Rack A1',
+        item_count: '5',
+        distinct_item_count: '2',
+        total_qty: '50',
+        last_item_name: 'PART-A',
+        last_updated: '2026-12-20T00:00:00.000Z',
+        expired_count: '1',
+        manual_count: '0',
+        max_capacity: '100',
+        used_capacity: '50',
+        available_capacity: '50',
+      },
+    ]
+    mockQuery.mockResolvedValueOnce({ rows: sampleRows, rowCount: 1 })
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/locators/summary',
+      headers: { cookie: staffCookie },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual([
+      {
+        ...sampleRows[0],
+        item_count: 5,
+        distinct_item_count: 2,
+        total_qty: 50,
+        expired_count: 1,
+        manual_count: 0,
+        max_capacity: 100,
+        used_capacity: 50,
+        available_capacity: 50,
+      },
+    ])
+    const calledSql = String(mockQuery.mock.calls[0]?.[0] ?? '')
+    expect(calledSql).toContain('count(distinct upper(trim(i.item_name)))')
+    expect(calledSql).toContain('i.deleted_at is null')
+    expect(calledSql).toContain("i.status = 'in_storage'")
+    expect(calledSql).toContain("not in ('OUT', 'THROW')")
+    expect(calledSql).toContain('i.qty > 0')
+  })
+
+  it('restricts manual item creation to admin roles', async () => {
+    for (const role of ['staff', 'user-desktop']) {
+      const cookie = await cookieFor(role)
+
+      const restRes = await app.inject({
+        method: 'POST',
+        url: '/api/items/manual',
+        headers: { cookie },
+        payload: {
+          locatorId: TARGET_ID,
+          itemName: 'PART-A',
+          qty: 5,
+        },
+      })
+      expect(restRes.statusCode).toBe(403)
+      expect(restRes.json().code).toBe('FORBIDDEN')
+
+      const rpcRes = await app.inject({
+        method: 'POST',
+        url: '/api/rpc/create_manual_item',
+        headers: { cookie },
+        payload: {
+          p_locator_id: TARGET_ID,
+          p_item_name: 'PART-A',
+          p_qty: 5,
+        },
+      })
+      expect(rpcRes.statusCode).toBe(403)
+      expect(rpcRes.json().code).toBe('FORBIDDEN')
+    }
+  })
 })

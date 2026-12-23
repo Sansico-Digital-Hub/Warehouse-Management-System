@@ -278,27 +278,15 @@ export function HomePage() {
         {!isLoading && !error && filteredLocators.length > 0 && (
           <div className="space-y-3">
             {filteredLocators.map((loc) => {
-              const hasExpired = loc.expired_count > 0
-              const isFull = loc.available_capacity <= 0
               return (
                 <div
                   key={loc.id}
                   onClick={() => navigate(`/locators/${loc.id}?mode=${mode}`)}
-                  className={`card p-4 transition-all hover:shadow-card-hover active:scale-[0.99] cursor-pointer border ${
-                    hasExpired
-                      ? '!bg-red-50 !border-red-300'
-                      : 'border-border'
-                  }`}
+                  className="card p-4 transition-all hover:shadow-card-hover active:scale-[0.99] cursor-pointer border border-border"
                 >
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
-                      <div
-                        className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
-                          hasExpired
-                            ? 'bg-red-100 text-red-700'
-                            : 'bg-primary-50 text-primary-700'
-                        }`}
-                      >
+                      <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-700">
                         <span className="material-symbols-rounded text-2xl">
                           folder
                         </span>
@@ -320,64 +308,13 @@ export function HomePage() {
                     </span>
                   </div>
 
-                  <div className="mt-3 flex flex-wrap items-center gap-1.5">
-                    {hasExpired ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-red-200 bg-red-100 px-2.5 py-0.5 text-[11px] font-bold text-red-700">
-                        <span className="material-symbols-rounded text-sm">
-                          close
-                        </span>
-                        {loc.expired_count} MD
+                  <div className="mt-3 flex items-center border-t border-border pt-3 text-xs">
+                    <span className="inline-flex items-center gap-1 font-semibold text-ink">
+                      <span className="material-symbols-rounded text-sm text-ink-muted">
+                        inventory_2
                       </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
-                        <span className="material-symbols-rounded text-sm">
-                          check_circle
-                        </span>
-                        Safe
-                      </span>
-                    )}
-                    <span
-                      className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 font-mono text-[11px] font-semibold ${
-                        isFull
-                          ? 'bg-red-100 text-red-700 border border-red-200'
-                          : 'bg-slate-100 text-slate-700'
-                      }`}
-                    >
-                      Capacity: {loc.used_capacity} / {loc.max_capacity}
+                      {loc.distinct_item_count} items
                     </span>
-                    {isFull && (
-                      <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                        Full
-                      </span>
-                    )}
-                    {loc.manual_count > 0 && (
-                      <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-[11px] font-semibold text-slate-600">
-                        {loc.manual_count} manual
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between border-t border-border pt-3 text-xs">
-                    <div className="flex items-center gap-3">
-                      <span className="inline-flex items-center gap-1 font-semibold text-ink">
-                        <span className="material-symbols-rounded text-sm text-ink-muted">
-                          inventory_2
-                        </span>
-                        {loc.item_count} items
-                      </span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-primary-700">
-                        <span className="material-symbols-rounded text-sm text-primary-400">
-                          tag
-                        </span>
-                        Qty: {loc.total_qty}
-                      </span>
-                    </div>
-
-                    {loc.last_item_name && (
-                      <span className="text-[11px] text-ink-muted truncate max-w-[140px]">
-                        Last: {loc.last_item_name}
-                      </span>
-                    )}
                   </div>
                 </div>
               )

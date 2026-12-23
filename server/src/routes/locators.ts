@@ -20,11 +20,30 @@ export async function locatorRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/locators/summary', { preHandler: requireOperational }, async (request) => {
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
-      client.query('select * from public.get_locator_summary()')
+      client.query(`
+        select
+          s.*,
+          coalesce(dp.distinct_item_count, 0)::int as distinct_item_count
+        from public.get_locator_summary() s
+        left join (
+          select
+            i.locator_id,
+            count(distinct upper(trim(i.item_name)))::int as distinct_item_count
+          from public.items i
+          where i.deleted_at is null
+            and i.status = 'in_storage'
+            and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
+            and i.qty > 0
+            and nullif(trim(coalesce(i.item_name, '')), '') is not null
+          group by i.locator_id
+        ) dp on dp.locator_id = s.id
+        order by s.last_updated desc nulls last
+      `)
     )
     return rows.map((row) => ({
       ...row,
       item_count: Number(row.item_count ?? 0),
+      distinct_item_count: Number(row.distinct_item_count ?? 0),
       total_qty: Number(row.total_qty ?? 0),
       expired_count: Number(row.expired_count ?? 0),
       manual_count: Number(row.manual_count ?? 0),

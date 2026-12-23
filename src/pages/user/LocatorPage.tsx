@@ -6,7 +6,6 @@ import {
   getItemsByLocator,
   getPartsMaster,
   createItem,
-  createManualItem,
   findActiveItemByUnique,
   relocateItem,
   type Locator,
@@ -29,32 +28,19 @@ import {
 import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { useToday } from '../../hooks/useToday'
 import { useAuth } from '../../contexts/AuthContext'
-import { AddManualItemModal, type ManualItemInput } from '../../components/AddManualItemModal'
 import { ScanInputBar } from '../../components/ScanInputBar'
 import { playSuccessBeep, playErrorTone, playDuplicateBuzz } from '../../lib/audio'
 
-type PendingEntry =
-  | {
-      kind: 'scan'
-      tempId: string
-      requestId: string
-      locatorId: string
-      scan: ParsedScan
-      mdDate: string | null
-      timestamp: number
-      errorMsg?: string
-    }
-  | {
-      kind: 'manual'
-      tempId: string
-      requestId: string
-      locatorId: string
-      itemName: string
-      qty: number
-      mdDate: string | null
-      timestamp: number
-      errorMsg?: string
-    }
+type PendingEntry = {
+  kind: 'scan'
+  tempId: string
+  requestId: string
+  locatorId: string
+  scan: ParsedScan
+  mdDate: string | null
+  timestamp: number
+  errorMsg?: string
+}
 
 function createRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -99,7 +85,6 @@ export function LocatorPage() {
   } | null>(null)
   const toastTimerRef = useRef<NodeJS.Timeout | null>(null)
   const [justAddedId, setJustAddedId] = useState<string | null>(null)
-  const [isManualModalOpen, setIsManualModalOpen] = useState(false)
 
   // Hardware wedge scanner refs
   const scanInputRef = useRef<HTMLInputElement>(null)
@@ -118,32 +103,19 @@ export function LocatorPage() {
         localStorage.getItem(`locator_pending_v2_${id}`) ??
         localStorage.getItem(`locator_pending_${id}`)
       if (!saved) return []
-      const parsed = JSON.parse(saved) as Array<Partial<PendingEntry> & { scan?: ParsedScan }>
+      const parsed = JSON.parse(saved) as Array<
+        Omit<Partial<PendingEntry>, 'kind'> & { kind?: string; scan?: ParsedScan }
+      >
       const entries: PendingEntry[] = []
       for (const entry of parsed) {
-        if (entry.kind === 'manual') {
-          const manual = entry as Partial<Extract<PendingEntry, { kind: 'manual' }>>
-          if (!manual.locatorId || !manual.itemName || typeof manual.qty !== 'number') continue
-          entries.push({
-            kind: 'manual',
-            tempId: manual.tempId ?? `legacy_${Date.now()}_${Math.random()}`,
-            requestId: manual.requestId ?? createRequestId(),
-            locatorId: manual.locatorId,
-            itemName: manual.itemName,
-            qty: manual.qty,
-            mdDate: manual.mdDate ?? null,
-            timestamp: manual.timestamp ?? Date.now(),
-            errorMsg: manual.errorMsg,
-          })
-          continue
-        }
+        if (entry.kind === 'manual') continue
         if (!entry.scan) continue
         entries.push({
           kind: 'scan',
           tempId: entry.tempId ?? `legacy_${Date.now()}_${Math.random()}`,
-          requestId: (entry as Partial<Extract<PendingEntry, { kind: 'scan' }>>).requestId ?? createRequestId(),
+          requestId: entry.requestId ?? createRequestId(),
           locatorId: entry.locatorId ?? id ?? '',
-          scan: entry.scan as ParsedScan,
+          scan: entry.scan,
           mdDate: entry.mdDate ?? null,
           timestamp: entry.timestamp ?? Date.now(),
           errorMsg: entry.errorMsg,
@@ -208,8 +180,6 @@ export function LocatorPage() {
     [items]
   )
   const maxCapacity = locator?.max_capacity ?? 10000
-  const availableCapacity = maxCapacity - usedCapacity
-  const isLocatorFull = availableCapacity <= 0
 
   // Auto-retry pending scans when returning online
   useEffect(() => {
@@ -384,49 +354,7 @@ export function LocatorPage() {
     }
   }
 
-  const handleAddManualItem = async (input: ManualItemInput) => {
-    if (!id) return
-
-    if (usedCapacity + input.qty > maxCapacity) {
-      playErrorTone()
-      throw new Error('Target locator is at full capacity')
-    }
-
-    const requestId = createRequestId()
-    try {
-      const newItem = await createManualItem(
-        id,
-        input.itemName,
-        input.qty,
-        input.mdDate
-      )
-      playSuccessBeep()
-      setItems((prev) => [newItem, ...prev])
-      setJustAddedId(newItem.id)
-      setTimeout(() => setJustAddedId(null), 1200)
-      showScanToast('success', `Manual item ${input.itemName} added`)
-    } catch (err: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
-      playErrorTone()
-      if (!isNetworkFailure(err)) {
-        throw new Error(err?.message || 'Failed to save manual item')
-      }
-      const pendingItem: Extract<PendingEntry, { kind: 'manual' }> = {
-        kind: 'manual',
-        tempId: `manual_${Date.now()}_${Math.random()}`,
-        requestId,
-        locatorId: id,
-        itemName: input.itemName,
-        qty: input.qty,
-        mdDate: input.mdDate,
-        timestamp: Date.now(),
-        errorMsg: err?.message || 'Failed to connect to server',
-      }
-      setPendingQueue((prev) => [pendingItem, ...prev])
-      showScanToast('info', 'Manual item saved to queue, pending sync')
-    }
-  }
-
-  // Retry sending all pending scans and manual items
+  // Retry sending all pending scans
   const retryPendingScans = async () => {
     if (pendingQueue.length === 0 || isRetryingRef.current) return
     isRetryingRef.current = true
@@ -437,21 +365,13 @@ export function LocatorPage() {
 
       for (const entry of queueToProcess) {
         try {
-          const created =
-            entry.kind === 'scan'
-              ? await createItem(
-                  entry.locatorId,
-                  entry.scan.item_name,
-                  entry.scan.qty,
-                  entry.mdDate,
-                  (entry.scan.unique_id ?? formatScan(entry.scan)).trim().toUpperCase()
-                )
-              : await createManualItem(
-                  entry.locatorId,
-                  entry.itemName,
-                  entry.qty,
-                  entry.mdDate
-                )
+          const created = await createItem(
+            entry.locatorId,
+            entry.scan.item_name,
+            entry.scan.qty,
+            entry.mdDate,
+            (entry.scan.unique_id ?? formatScan(entry.scan)).trim().toUpperCase()
+          )
           if (created.locator_id === id) {
             setItems((prev) => [created, ...prev.filter((it) => it.id !== created.id)])
           }
@@ -464,10 +384,7 @@ export function LocatorPage() {
           } else {
             droppedCount += 1
             setScanError({
-              raw:
-                entry.kind === 'scan'
-                  ? formatScan(entry.scan)
-                  : entry.itemName,
+              raw: formatScan(entry.scan),
               message: err?.message || 'Failed to resend pending item',
             })
           }
@@ -585,7 +502,7 @@ export function LocatorPage() {
   }
 
   return (
-    <div className="flex min-h-screen flex-col bg-surface-subtle pb-32">
+    <div className="flex min-h-screen flex-col bg-surface-subtle pb-24">
       {/* Top Header */}
       <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-white/95 px-4 py-3 backdrop-blur-sm">
         <div className="flex items-center gap-3">
@@ -613,25 +530,11 @@ export function LocatorPage() {
                 title={isOnline ? 'Online' : 'Offline'}
               />
             </div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-2">
-              <span
-                className={`font-mono text-[11px] font-semibold ${
-                  isLocatorFull ? 'text-danger' : 'text-ink-secondary'
-                }`}
-              >
-                Capacity: {usedCapacity} / {maxCapacity}
-              </span>
-              {isLocatorFull && (
-                <span className="rounded-full bg-red-600 px-2 py-0.5 text-[10px] font-bold uppercase text-white">
-                  Full
-                </span>
-              )}
-              {locator.description && (
-                <span className="text-[11px] text-ink-secondary line-clamp-1">
-                  · {locator.description}
-                </span>
-              )}
-            </div>
+            {locator.description && (
+              <p className="mt-0.5 text-[11px] text-ink-secondary line-clamp-1">
+                {locator.description}
+              </p>
+            )}
           </div>
         </div>
 
@@ -725,7 +628,7 @@ export function LocatorPage() {
 
       {/* Camera viewfinder */}
       <section
-        className={`fixed inset-x-0 bottom-[132px] z-40 px-4 ${
+        className={`fixed inset-x-0 bottom-[80px] z-40 px-4 ${
           isCameraActive ? 'block' : 'hidden'
         }`}
       >
@@ -881,40 +784,9 @@ export function LocatorPage() {
               <span className="material-symbols-rounded text-lg">photo_camera</span>
               {mode === 'move' ? 'Scan Item QR to Move' : 'Scan QR Code'}
             </button>
-
-            {mode === 'in' && (
-              <button
-                type="button"
-                onClick={() => setIsManualModalOpen(true)}
-                className="btn-secondary w-full"
-              >
-                <span className="material-symbols-rounded text-lg">edit_note</span>
-                Add Manual Item
-              </button>
-            )}
-
-            <button
-              type="button"
-              disabled={items.length === 0}
-              onClick={() =>
-                navigate(`/locators/${locator.id}/qr`, {
-                  state: { items, locatorCode: locator.code },
-                })
-              }
-              className="btn-primary w-full"
-            >
-              <span className="material-symbols-rounded text-lg">qr_code_2</span>
-              QR Labels
-            </button>
           </div>
         )}
       </footer>
-
-      <AddManualItemModal
-        isOpen={isManualModalOpen}
-        onClose={() => setIsManualModalOpen(false)}
-        onSubmit={handleAddManualItem}
-      />
     </div>
   )
 }

@@ -34,7 +34,7 @@ const RPC_MAP: Record<string, RpcSpec> = {
   create_manual_item: {
     args: ['p_locator_id', 'p_item_name', 'p_qty', 'p_md_date'],
     mode: 'rows',
-    roles: OPERATIONAL_ROLES,
+    roles: ADMIN_ROLES,
   },
   find_active_item_by_unique: {
     args: ['p_unique'],
