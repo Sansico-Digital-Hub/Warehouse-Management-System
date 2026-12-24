@@ -2,6 +2,7 @@ import { useEffect, useState, useRef, useCallback, useMemo } from 'react'
 import { useParams, useNavigate, useSearchParams } from 'react-router-dom'
 import { Html5Qrcode } from 'html5-qrcode'
 import {
+  getAllLocators,
   getLocatorById,
   getItemsByLocator,
   getPartsMaster,
@@ -28,6 +29,7 @@ import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { useToday } from '../../hooks/useToday'
 import { useAuth } from '../../contexts/AuthContext'
 import { ScanInputBar } from '../../components/ScanInputBar'
+import { LocatorSwitcher } from '../../components/LocatorSwitcher'
 import { playSuccessBeep, playErrorTone, playDuplicateBuzz } from '../../lib/audio'
 
 type PendingEntry = {
@@ -61,6 +63,61 @@ function isTransientSyncError(err: unknown): boolean {
 
 export function LocatorPage() {
   const { id } = useParams<{ id: string }>()
+  const [allLocators, setAllLocators] = useState<Locator[]>([])
+  const [isLocatorsLoading, setIsLocatorsLoading] = useState(true)
+  const [knownParts, setKnownParts] = useState<string[]>([])
+
+  useEffect(() => {
+    let isCurrent = true
+    getAllLocators()
+      .then((list) => {
+        if (isCurrent) setAllLocators(list)
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (isCurrent) setIsLocatorsLoading(false)
+      })
+    return () => {
+      isCurrent = false
+    }
+  }, [])
+
+  useEffect(() => {
+    let isCurrent = true
+    getPartsMaster()
+      .then((parts) => {
+        if (isCurrent) setKnownParts(parts.map((part) => part.part))
+      })
+      .catch(() => {})
+    return () => {
+      isCurrent = false
+    }
+  }, [])
+
+  return (
+    <LocatorPageContent
+      key={id ?? 'missing'}
+      id={id}
+      allLocators={allLocators}
+      isLocatorsLoading={isLocatorsLoading}
+      knownParts={knownParts}
+    />
+  )
+}
+
+interface LocatorPageContentProps {
+  id: string | undefined
+  allLocators: Locator[]
+  isLocatorsLoading: boolean
+  knownParts: string[]
+}
+
+function LocatorPageContent({
+  id,
+  allLocators,
+  isLocatorsLoading,
+  knownParts,
+}: LocatorPageContentProps) {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const mode = searchParams.get('mode') === 'move' ? 'move' : 'in'
@@ -72,7 +129,7 @@ export function LocatorPage() {
 
   const [locator, setLocator] = useState<Locator | null>(null)
   const [items, setItems] = useState<Item[]>([])
-  const [knownParts, setKnownParts] = useState<string[]>([])
+  const [isSwitcherOpen, setIsSwitcherOpen] = useState(false)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
@@ -161,18 +218,6 @@ export function LocatorPage() {
     loadData()
   }, [loadData])
 
-  useEffect(() => {
-    let isCurrent = true
-    getPartsMaster()
-      .then((parts) => {
-        if (isCurrent) setKnownParts(parts.map((part) => part.part))
-      })
-      .catch(() => {})
-    return () => {
-      isCurrent = false
-    }
-  }, [])
-
   const usedCapacity = useMemo(
     () => items.reduce((sum, it) => sum + (it.qty || 0), 0),
     [items]
@@ -188,10 +233,10 @@ export function LocatorPage() {
 
   // Keep input focused for continuous hardware scanning
   useEffect(() => {
-    if (!isCameraActive) {
+    if (!isCameraActive && !isSwitcherOpen) {
       scanInputRef.current?.focus()
     }
-  }, [isCameraActive, items])
+  }, [isCameraActive, isSwitcherOpen, items])
 
   const showScanToast = (kind: 'success' | 'duplicate' | 'info', text: string) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
@@ -502,27 +547,27 @@ export function LocatorPage() {
   return (
     <div className="flex min-h-screen flex-col bg-surface-subtle pb-24">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 flex items-center justify-between border-b border-border bg-white/95 px-4 py-3 backdrop-blur-sm">
-        <div className="flex items-center gap-3">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-white/95 px-3 sm:px-4 py-3 backdrop-blur-sm">
+        <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
           <button
             type="button"
             onClick={() => navigate(`/locators?mode=${mode}`)}
-            className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-white text-ink hover:bg-surface-muted active:scale-95"
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border bg-white text-ink hover:bg-surface-muted active:scale-95"
             title="Back to Locator List"
           >
             <span className="material-symbols-rounded text-xl">arrow_back</span>
           </button>
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="font-mono text-base font-bold text-ink">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <h1 className="truncate font-mono text-sm sm:text-base font-bold text-ink">
                 {locator.code}
               </h1>
-              <span className="rounded-full bg-primary-50 px-2 py-0.5 text-[10px] font-bold uppercase text-primary-700">
+              <span className="shrink-0 rounded-full bg-primary-50 px-2 py-0.5 text-[10px] font-bold uppercase text-primary-700">
                 {modeLabel}
               </span>
               {/* Online Dot */}
               <span
-                className={`h-2 w-2 rounded-full ${
+                className={`h-2 w-2 shrink-0 rounded-full ${
                   isOnline ? 'bg-success' : 'bg-danger animate-pulse'
                 }`}
                 title={isOnline ? 'Online' : 'Offline'}
@@ -536,17 +581,28 @@ export function LocatorPage() {
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <LocatorSwitcher
+            locators={allLocators}
+            currentLocatorId={locator.id}
+            isLoading={isLocatorsLoading}
+            onSelect={(target) =>
+              navigate(`/locators/${target.id}?mode=${mode}`, { replace: true })
+            }
+            onOpenChange={setIsSwitcherOpen}
+            className={isDesktop ? 'w-44 sm:w-60' : 'w-32 sm:w-52'}
+          />
           {/* QR View button (hidden for user-desktop) */}
           {!isDesktop && (
             <button
               type="button"
               onClick={() => navigate(`/locators/${locator.id}/qr?mode=${mode}`)}
-              className="flex h-10 items-center gap-1 px-3 rounded-xl border border-border bg-white text-ink-secondary hover:text-ink active:scale-95 text-xs font-semibold"
+              className="flex h-10 shrink-0 items-center gap-1 px-2.5 sm:px-3 rounded-xl border border-border bg-white text-ink-secondary hover:text-ink active:scale-95 text-xs font-semibold"
               title="Open QR Viewer"
+              aria-label="Open QR Viewer"
             >
               <span className="material-symbols-rounded text-base">qr_code</span>
-              <span>QR</span>
+              <span className="hidden sm:inline">QR</span>
             </button>
           )}
         </div>
@@ -761,6 +817,7 @@ export function LocatorPage() {
             <ScanInputBar
               onScan={processScan}
               placeholder={`Scan item QR (${modeLabel})…`}
+              disabled={isSwitcherOpen}
             />
             <p className="text-center text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
               Hand scanner aktif · {modeLabel} mode
