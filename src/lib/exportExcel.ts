@@ -23,6 +23,28 @@ export function exportRowsToExcel(rows: ExportRow[], filename: string) {
   XLSX.writeFile(workbook, filename)
 }
 
+export interface InventoryExportRow {
+  Locator: string
+  Part: string
+  Description: string
+  Qty: number
+}
+
+export function exportInventoryToExcel(rows: InventoryExportRow[], filename: string) {
+  const worksheet = XLSX.utils.json_to_sheet(rows)
+  const workbook = XLSX.utils.book_new()
+  XLSX.utils.book_append_sheet(workbook, worksheet, 'Inventory')
+
+  worksheet['!cols'] = [
+    { wch: 16 }, // Locator
+    { wch: 28 }, // Part
+    { wch: 36 }, // Description
+    { wch: 10 }, // Qty
+  ]
+
+  XLSX.writeFile(workbook, filename)
+}
+
 export async function exportToExcel(locatorId?: string, locatorCode?: string) {
   const data = await getExportData(locatorId)
 

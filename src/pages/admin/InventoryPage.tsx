@@ -8,19 +8,16 @@ import {
 } from 'react'
 import {
   bulkMarkItemsThrow,
+  getGroupedInventoryListing,
   getInventoryFacets,
-  getInventoryListing,
   getInventoryTotals,
-  type ExportRow,
-  type InventoryListingRow,
+  type InventoryGroupedRow,
   type InventoryTotals,
 } from '../../lib/api'
-import { exportRowsToExcel } from '../../lib/exportExcel'
-import { useToday } from '../../hooks/useToday'
+import { exportInventoryToExcel, type InventoryExportRow } from '../../lib/exportExcel'
 import { useVirtualRows } from '../../hooks/useVirtualRows'
-import { getItemAlertLevelFromMd, type AlertLevel } from '../../lib/md'
 
-type ColumnKey = 'locator' | 'part' | 'description' | 'qty' | 'md' | 'time'
+type ColumnKey = 'locator' | 'part' | 'description' | 'qty'
 
 type PopoverState = {
   column: ColumnKey
@@ -32,26 +29,20 @@ type PopoverState = {
 
 type Toast = { kind: 'success' | 'error'; text: string }
 
-const TABLE_COLUMNS: ReadonlyArray<ColumnKey> = ['locator', 'part', 'description', 'qty', 'md', 'time']
+const TABLE_COLUMNS: ReadonlyArray<ColumnKey> = ['locator', 'part', 'description', 'qty']
 
 const COLUMN_LABELS: Record<ColumnKey, string> = {
   locator: 'LOCATOR',
   part: 'PART',
   description: 'DESCRIPTION',
   qty: 'QTY',
-  md: 'MD',
-  time: 'TIME',
 }
-
-const DEFAULT_VISIBLE_COLUMNS: ReadonlyArray<ColumnKey> = TABLE_COLUMNS
 
 const COLUMN_WIDTHS: Record<ColumnKey, number> = {
   locator: 140,
-  part: 130,
-  description: 260,
-  qty: 90,
-  md: 80,
-  time: 184,
+  part: 160,
+  description: 340,
+  qty: 110,
 }
 
 const CHECKBOX_COLUMN_WIDTH = 36
@@ -62,13 +53,7 @@ function formatNumber(value: number): string {
   return value.toString().replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 }
 
-function inventoryRowClass(level: AlertLevel, isSelected: boolean): string {
-  if (level === 'danger') return 'bg-red-50 text-red-900 hover:bg-red-100'
-  if (level === 'warning') return 'bg-yellow-50 text-yellow-900 hover:bg-yellow-100'
-  return isSelected ? 'bg-blue-50' : 'bg-white hover:bg-slate-50'
-}
-
-function renderInventoryCell(column: ColumnKey, row: InventoryListingRow) {
+function renderInventoryCell(column: ColumnKey, row: InventoryGroupedRow) {
   switch (column) {
     case 'locator':
       return (
@@ -109,31 +94,11 @@ function renderInventoryCell(column: ColumnKey, row: InventoryListingRow) {
           {formatNumber(row.qty)}
         </td>
       )
-    case 'md':
-      return (
-        <td
-          key={column}
-          title={row.md}
-          className="overflow-hidden text-ellipsis border-r border-slate-200 px-2.5 py-1 text-center font-mono text-[11px] whitespace-nowrap"
-        >
-          {row.md || '—'}
-        </td>
-      )
-    case 'time':
-      return (
-        <td
-          key={column}
-          className="overflow-hidden text-ellipsis px-2.5 py-1 font-mono text-[11px] tabular-nums whitespace-nowrap"
-        >
-          {row.time || '—'}
-        </td>
-      )
   }
 }
 
 export function InventoryPage() {
-  const today = useToday()
-  const [rows, setRows] = useState<InventoryListingRow[]>([])
+  const [rows, setRows] = useState<InventoryGroupedRow[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [globalSearch, setGlobalSearch] = useState('')
@@ -143,10 +108,6 @@ export function InventoryPage() {
   const [facetValues, setFacetValues] = useState<Partial<Record<ColumnKey, string[]>>>({})
   const [facetLoading, setFacetLoading] = useState<ColumnKey | null>(null)
   const [popover, setPopover] = useState<PopoverState | null>(null)
-  const [columnsMenu, setColumnsMenu] = useState<{ top: number; left: number } | null>(null)
-  const [visibleColumns, setVisibleColumns] = useState<ReadonlyArray<ColumnKey>>(
-    () => TABLE_COLUMNS.filter((column) => DEFAULT_VISIBLE_COLUMNS.includes(column))
-  )
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [isThrowModalOpen, setIsThrowModalOpen] = useState(false)
   const [throwReason, setThrowReason] = useState('')
@@ -167,8 +128,7 @@ export function InventoryPage() {
     setIsLoading(true)
     setError(null)
     try {
-      const data = await getInventoryListing({
-        scope: 'full',
+      const data = await getGroupedInventoryListing({
         q: options?.q ?? (debouncedSearch.trim() || undefined),
         filters: options?.filters ?? filters,
       })
@@ -255,38 +215,18 @@ export function InventoryPage() {
     setPopover(null)
   }
 
-  const toggleColumnVisibility = (column: ColumnKey) => {
-    setVisibleColumns((prev) => {
-      if (prev.includes(column)) {
-        if (prev.length === 1) return prev
-        return prev.filter((value) => value !== column)
-      }
-      return TABLE_COLUMNS.filter(
-        (value) => prev.includes(value) || value === column
-      )
-    })
-    setFilters((prev) => {
-      if (!prev[column]) return prev
-      const next = { ...prev }
-      delete next[column]
-      return next
-    })
-    setPopover((prev) => (prev?.column === column ? null : prev))
-  }
-
-  const openColumnsMenu = (event: MouseEvent<HTMLButtonElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect()
+  const handleRefresh = () => {
+    setGlobalSearch('')
+    setDebouncedSearch('')
+    setFilters({})
     setPopover(null)
-    setColumnsMenu({
-      top: rect.bottom + 4,
-      left: Math.max(16, Math.min(rect.left, window.innerWidth - 260)),
-    })
+    setFacetValues({})
+    void Promise.all([loadData({ q: '', filters: {} }), loadTotals()])
   }
 
   const openPopover = (column: ColumnKey, event: MouseEvent<HTMLButtonElement>) => {
     const rect = event.currentTarget.getBoundingClientRect()
     const cached = facetValues[column]
-    setColumnsMenu(null)
     setPopover({
       column,
       top: rect.bottom + 4,
@@ -296,7 +236,7 @@ export function InventoryPage() {
     })
     if (cached) return
     setFacetLoading(column)
-    void getInventoryFacets(column)
+    void getInventoryFacets(column, { grouped: true })
       .then((values) => {
         setFacetValues((prev) => ({ ...prev, [column]: values }))
         setPopover((prev) => {
@@ -362,22 +302,16 @@ export function InventoryPage() {
       setToast({ kind: 'error', text: 'No data available to export.' })
       return
     }
-    const data: ExportRow[] = filteredRows.map((row) => ({
-      Part: row.part,
-      Qty: row.qty,
-      Unique: row.unique_code,
+    const data: InventoryExportRow[] = filteredRows.map((row) => ({
       Locator: row.locator,
-      Time: row.time,
-      Notes: row.keterangan || 'Handheld Scan',
-      MD: row.md,
-      Status: 'Active',
-      NIK: '',
-      'User Name': '',
+      Part: row.part,
+      Description: row.description,
+      Qty: row.qty,
     }))
     const now = new Date()
     const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`
     try {
-      exportRowsToExcel(data, `inventory_${dateStr}.xlsx`)
+      exportInventoryToExcel(data, `inventory_${dateStr}.xlsx`)
       setToast({ kind: 'success', text: `inventory_${dateStr}.xlsx is ready to download.` })
     } catch (err) {
       setToast({
@@ -406,7 +340,8 @@ export function InventoryPage() {
       })
       return
     }
-    const ids = [...selectedIds]
+    const ids = selectedRows.flatMap((row) => row.item_ids)
+    if (ids.length === 0) return
     const count = ids.length
     setIsSubmitting(true)
     try {
@@ -449,16 +384,11 @@ export function InventoryPage() {
     popoverValues.length > 0 &&
     popoverValues.every((value) => popover.selected.includes(value))
 
-  const orderedVisibleColumns = useMemo(
-    () => TABLE_COLUMNS.filter((column) => visibleColumns.includes(column)),
-    [visibleColumns]
-  )
-
   const tableMinWidth = useMemo(
     () =>
       CHECKBOX_COLUMN_WIDTH +
-      orderedVisibleColumns.reduce((sum, column) => sum + COLUMN_WIDTHS[column], 0),
-    [orderedVisibleColumns]
+      TABLE_COLUMNS.reduce((sum, column) => sum + COLUMN_WIDTHS[column], 0),
+    []
   )
 
   return (
@@ -487,40 +417,16 @@ export function InventoryPage() {
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               type="button"
-              onClick={resetFilters}
-              disabled={!hasActiveFilter}
-              aria-label="Reset Filters"
-              title="Reset Filters"
-              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-40"
-            >
-              <span className="material-symbols-outlined text-lg">restart_alt</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => void Promise.all([loadData(), loadTotals()])}
+              onClick={handleRefresh}
               disabled={isLoading}
-              aria-label="Refresh"
-              title="Refresh"
+              aria-label="Reset & Refresh"
+              title="Reset Filters & Refresh"
               className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50"
             >
               <span
                 className={`material-symbols-outlined text-lg ${isLoading ? 'animate-spin' : ''}`}
               >
                 refresh
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={openColumnsMenu}
-              aria-haspopup="true"
-              aria-expanded={columnsMenu !== null}
-              aria-label={`Columns (${orderedVisibleColumns.length}/${TABLE_COLUMNS.length})`}
-              title={`Columns (${orderedVisibleColumns.length}/${TABLE_COLUMNS.length})`}
-              className="flex h-12 w-12 shrink-0 flex-col items-center justify-center rounded-md border border-slate-300 bg-white text-slate-600 hover:bg-slate-50"
-            >
-              <span className="material-symbols-outlined text-base leading-none">view_column</span>
-              <span className="mt-0.5 font-mono text-[9px] font-semibold leading-none">
-                {orderedVisibleColumns.length}/{TABLE_COLUMNS.length}
               </span>
             </button>
           </div>
@@ -603,16 +509,13 @@ export function InventoryPage() {
             >
               <colgroup>
                 <col style={{ width: `${CHECKBOX_COLUMN_WIDTH}px` }} />
-                {orderedVisibleColumns.map((column, index) => (
+                {TABLE_COLUMNS.map((column) => (
                   <col
                     key={column}
-                    style={
-                      index === orderedVisibleColumns.length - 1
-                        ? undefined
-                        : { width: `${COLUMN_WIDTHS[column]}px` }
-                    }
+                    style={{ width: `${COLUMN_WIDTHS[column]}px` }}
                   />
                 ))}
+                <col />
               </colgroup>
               <thead className="sticky top-0 z-10 bg-slate-50">
                 <tr className="border-b border-slate-200">
@@ -625,18 +528,25 @@ export function InventoryPage() {
                       className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A8A]"
                     />
                   </th>
-                  {orderedVisibleColumns.map((column) => {
+                  {TABLE_COLUMNS.map((column) => {
                     const isFiltered = Boolean(filters[column]?.length)
                     return (
                       <th
                         key={column}
                         scope="col"
-                        className={`border-r border-slate-200 px-2.5 py-2 last:border-r-0 ${
+                        className={`border-r border-slate-200 px-2.5 py-2 ${
                           column === 'qty' ? 'text-center' : ''
                         }`}
                       >
                         <div className="flex items-center justify-between gap-1.5 whitespace-nowrap">
-                          <span className="text-[11px] font-bold uppercase text-slate-600">
+                          {column === 'qty' && (
+                            <span aria-hidden="true" className="w-5 shrink-0" />
+                          )}
+                          <span
+                            className={`text-[11px] font-bold uppercase text-slate-600 ${
+                              column === 'qty' ? 'flex-1 text-center' : ''
+                            }`}
+                          >
                             {COLUMN_LABELS[column]}
                           </span>
                           <button
@@ -656,13 +566,14 @@ export function InventoryPage() {
                       </th>
                     )
                   })}
+                  <th aria-hidden="true" className="p-0" />
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {isLoading ? (
                   <tr>
                     <td
-                      colSpan={orderedVisibleColumns.length + 1}
+                      colSpan={TABLE_COLUMNS.length + 2}
                       className="px-4 py-16 text-center text-sm text-slate-500"
                     >
                       <div className="flex flex-col items-center gap-2">
@@ -676,7 +587,7 @@ export function InventoryPage() {
                 ) : filteredRows.length === 0 ? (
                   <tr>
                     <td
-                      colSpan={orderedVisibleColumns.length + 1}
+                      colSpan={TABLE_COLUMNS.length + 2}
                       className="px-4 py-16 text-center text-sm text-slate-500"
                     >
                       <div className="flex flex-col items-center gap-2">
@@ -704,17 +615,18 @@ export function InventoryPage() {
                   <>
                     {virtual.padTop > 0 && (
                       <tr aria-hidden="true" style={{ height: virtual.padTop, borderTopWidth: 0 }}>
-                        <td colSpan={orderedVisibleColumns.length + 1} style={{ padding: 0 }} />
+                        <td colSpan={TABLE_COLUMNS.length + 2} style={{ padding: 0 }} />
                       </tr>
                     )}
                     {filteredRows.slice(virtual.start, virtual.end).map((row) => {
                       const isSelected = selectedIds.has(row.id)
-                      const alertLevel = getItemAlertLevelFromMd(row.md, row.time_at, today)
                       return (
                         <tr
                           key={row.id}
-                          className={`h-8 ${inventoryRowClass(alertLevel, isSelected)} ${
-                            isSelected ? 'ring-1 ring-inset ring-[#1E3A8A]/40' : ''
+                          className={`h-8 ${
+                            isSelected
+                              ? 'bg-blue-50 ring-1 ring-inset ring-[#1E3A8A]/40'
+                              : 'bg-white hover:bg-slate-50'
                           }`}
                         >
                           <td className="border-r border-slate-200 px-2 py-1 text-center">
@@ -726,15 +638,16 @@ export function InventoryPage() {
                               className="h-3.5 w-3.5 rounded border-slate-300 text-[#1E3A8A]"
                             />
                           </td>
-                          {orderedVisibleColumns.map((column) =>
+                          {TABLE_COLUMNS.map((column) =>
                             renderInventoryCell(column, row)
                           )}
+                          <td aria-hidden="true" className="p-0" />
                         </tr>
                       )
                     })}
                     {virtual.padBottom > 0 && (
                       <tr aria-hidden="true" style={{ height: virtual.padBottom, borderTopWidth: 0 }}>
-                        <td colSpan={orderedVisibleColumns.length + 1} style={{ padding: 0 }} />
+                        <td colSpan={TABLE_COLUMNS.length + 2} style={{ padding: 0 }} />
                       </tr>
                     )}
                   </>
@@ -756,77 +669,6 @@ export function InventoryPage() {
           </div>
         </div>
       </main>
-
-      {columnsMenu && (
-        <>
-          <button
-            type="button"
-            aria-label="Close columns menu"
-            onClick={() => setColumnsMenu(null)}
-            className="fixed inset-0 z-40 cursor-default"
-          />
-          <div
-            className="fixed z-50 flex w-60 flex-col gap-2 rounded-md border border-slate-300 bg-white p-3 shadow-xl"
-            style={{ top: columnsMenu.top, left: columnsMenu.left }}
-          >
-            <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
-              <span className="text-[11px] font-bold uppercase text-slate-900">
-                Show Columns
-              </span>
-              <button
-                type="button"
-                onClick={() => setColumnsMenu(null)}
-                aria-label="Close columns menu"
-                className="text-slate-500 hover:text-slate-900"
-              >
-                <span className="material-symbols-outlined text-base">close</span>
-              </button>
-            </div>
-            <div className="flex max-h-72 flex-col gap-1 overflow-y-auto rounded border border-slate-200 bg-slate-50/50 p-1.5">
-              {TABLE_COLUMNS.map((column) => {
-                const isChecked = visibleColumns.includes(column)
-                return (
-                  <label
-                    key={column}
-                    className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs text-slate-900 hover:bg-white"
-                  >
-                    <input
-                      type="checkbox"
-                      checked={isChecked}
-                      disabled={isChecked && visibleColumns.length === 1}
-                      onChange={() => toggleColumnVisibility(column)}
-                      className="h-3.5 w-3.5 rounded border-slate-300 accent-[#1E3A8A]"
-                    />
-                    <span>{COLUMN_LABELS[column]}</span>
-                  </label>
-                )
-              })}
-            </div>
-            <div className="flex items-center justify-between gap-2 border-t border-slate-200 pt-1.5">
-              <button
-                type="button"
-                onClick={() => setVisibleColumns(TABLE_COLUMNS)}
-                className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Show All
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setVisibleColumns(
-                    TABLE_COLUMNS.filter((column) =>
-                      DEFAULT_VISIBLE_COLUMNS.includes(column)
-                    )
-                  )
-                }
-                className="rounded border border-slate-300 px-2.5 py-1 text-[11px] font-semibold text-slate-600 hover:bg-slate-50"
-              >
-                Default
-              </button>
-            </div>
-          </div>
-        </>
-      )}
 
       {popover && (
         <>

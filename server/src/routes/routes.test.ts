@@ -406,6 +406,59 @@ describe('API route integration & role matrix', () => {
     )
   })
 
+  it('groups inventory listing and facets by locator and part when grouped=true', async () => {
+    const adminCookie = await cookieFor('admin')
+    const groupedRows = [
+      {
+        id: 'B2-01::PART-A',
+        locator: 'B2-01',
+        part: 'PART-A',
+        description: 'Sample Part',
+        qty: 250,
+        item_ids: [TARGET_ID, '00000000-0000-0000-0000-000000000003'],
+        md: '1026',
+        created_at: '2026-12-01T02:00:00.000Z',
+        non_md_first_in_at: null,
+      },
+    ]
+    mockQuery.mockResolvedValueOnce({ rows: groupedRows, rowCount: 1 })
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/inventory/listing?scope=full&grouped=true',
+      headers: { cookie: adminCookie },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual(groupedRows)
+    const listingSql = String(mockQuery.mock.calls[0]?.[0] ?? '')
+    expect(listingSql).toContain(
+      "group by upper(trim(coalesce(locator, ''))), upper(trim(coalesce(part, '')))"
+    )
+    expect(listingSql).toContain('sum(qty)::int as qty')
+    expect(listingSql).toContain('array_agg(id order by created_at asc) as item_ids')
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ value: '250' }], rowCount: 1 })
+    const facetRes = await app.inject({
+      method: 'GET',
+      url: '/api/inventory/listing-facets?column=qty&grouped=true',
+      headers: { cookie: adminCookie },
+    })
+    expect(facetRes.statusCode).toBe(200)
+    expect(facetRes.json()).toEqual(['250'])
+    const facetSql = String(mockQuery.mock.calls[1]?.[0] ?? '')
+    expect(facetSql).toContain('from grouped')
+
+    for (const invalidCol of ['md', 'time']) {
+      const badFacet = await app.inject({
+        method: 'GET',
+        url: `/api/inventory/listing-facets?column=${invalidCol}&grouped=true`,
+        headers: { cookie: adminCookie },
+      })
+      expect(badFacet.statusCode).toBe(400)
+    }
+  })
+
   it('returns FIFO-ordered pivot recommendations excluding OUT and THROW', async () => {
     const adminCookie = await cookieFor('admin')
 

@@ -83,6 +83,7 @@ const activeUniqueQuery = z.object({ unique: z.string().trim().min(1) })
 
 const inventoryListingQuery = z.object({
   scope: z.enum(['recent', 'full']).optional(),
+  grouped: z.enum(['true', 'false']).optional(),
   from: z.string().optional(),
   q: z.string().optional(),
   filter_locator: z.string().optional(),
@@ -95,6 +96,7 @@ const inventoryListingQuery = z.object({
 
 const inventoryFacetQuery = z.object({
   column: z.enum(['locator', 'part', 'description', 'qty', 'md', 'time']),
+  grouped: z.enum(['true', 'false']).optional(),
 })
 
 const inventoryPivotQuery = z.object({
@@ -220,6 +222,22 @@ const inventoryBaseCte = `
       and upper(coalesce(i.keterangan, '')) not in ('OUT', 'THROW')
   )`
 
+const inventoryGroupedCte = `
+  grouped as (
+    select
+      upper(trim(coalesce(locator, ''))) || '::' || upper(trim(coalesce(part, ''))) as id,
+      min(locator) as locator,
+      min(trim(part)) as part,
+      coalesce(max(nullif(description, 'na')), 'na') as description,
+      sum(qty)::int as qty,
+      array_agg(id order by created_at asc) as item_ids,
+      coalesce(string_agg(distinct nullif(md, ''), ', '), '') as md,
+      min(created_at) as created_at,
+      min(case when md = '' then created_at end) as non_md_first_in_at
+    from listing
+    group by upper(trim(coalesce(locator, ''))), upper(trim(coalesce(part, '')))
+  )`
+
 const inventoryFilterColumns: Record<string, string> = {
   locator: "coalesce(locator, '')",
   part: "coalesce(part, '')",
@@ -227,6 +245,13 @@ const inventoryFilterColumns: Record<string, string> = {
   qty: 'qty::text',
   md: "coalesce(md, '')",
   time: "coalesce(time_text, '')",
+}
+
+const inventoryGroupedFilterColumns: Record<string, string> = {
+  locator: "coalesce(locator, '')",
+  part: "coalesce(part, '')",
+  description: "coalesce(description, '')",
+  qty: 'qty::text',
 }
 
 const logTimeExpr = `(case when upper(trim(coalesce(i.keterangan, ''))) = 'THROW' then i.updated_at else i.created_at end)`
@@ -624,6 +649,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/inventory/listing', { preHandler: requireOperational }, async (request) => {
     const query = inventoryListingQuery.parse(request.query)
     const user = authUser(request)
+    const isGrouped = query.grouped === 'true'
 
     const values: unknown[] = []
     const addValue = (value: unknown) => {
@@ -633,14 +659,21 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     const conditions: string[] = []
 
     const parsedFilters: Array<[string, string[]]> = []
-    const filterEntries: Array<[string, string | undefined]> = [
-      ['locator', query.filter_locator],
-      ['part', query.filter_part],
-      ['description', query.filter_description],
-      ['qty', query.filter_qty],
-      ['md', query.filter_md],
-      ['time', query.filter_time],
-    ]
+    const filterEntries: Array<[string, string | undefined]> = isGrouped
+      ? [
+          ['locator', query.filter_locator],
+          ['part', query.filter_part],
+          ['description', query.filter_description],
+          ['qty', query.filter_qty],
+        ]
+      : [
+          ['locator', query.filter_locator],
+          ['part', query.filter_part],
+          ['description', query.filter_description],
+          ['qty', query.filter_qty],
+          ['md', query.filter_md],
+          ['time', query.filter_time],
+        ]
     for (const [key, raw] of filterEntries) {
       const allowed = parseFilterValues(raw)
       if (allowed) parsedFilters.push([key, allowed])
@@ -660,7 +693,15 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
 
     if (search) {
       const placeholder = addValue(`%${search}%`)
-      conditions.push(`(
+      if (isGrouped) {
+        conditions.push(`(
+        lower(coalesce(locator, '')) like ${placeholder}
+        or lower(coalesce(part, '')) like ${placeholder}
+        or lower(coalesce(description, '')) like ${placeholder}
+        or qty::text like ${placeholder}
+      )`)
+      } else {
+        conditions.push(`(
         lower(coalesce(locator, '')) like ${placeholder}
         or lower(coalesce(part, '')) like ${placeholder}
         or lower(coalesce(description, '')) like ${placeholder}
@@ -668,19 +709,37 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
         or lower(coalesce(time_text, '')) like ${placeholder}
         or lower(coalesce(md_date::text, '')) like ${placeholder}
       )`)
+      }
     }
 
+    const filterMap = isGrouped ? inventoryGroupedFilterColumns : inventoryFilterColumns
     for (const [key, allowed] of parsedFilters) {
       if (allowed.length === 0) {
         conditions.push('false')
         continue
       }
       const placeholder = addValue(allowed)
-      conditions.push(`${inventoryFilterColumns[key]} = any(${placeholder}::text[])`)
+      conditions.push(`${filterMap[key]} = any(${placeholder}::text[])`)
     }
 
     const whereClause = conditions.length > 0 ? `where ${conditions.join(' and ')}` : ''
-    const listingSql = `${inventoryBaseCte}
+    const listingSql = isGrouped
+      ? `${inventoryBaseCte},
+  ${inventoryGroupedCte}
+         select
+           id,
+           locator,
+           part,
+           description,
+           qty,
+           item_ids,
+           md,
+           created_at,
+           non_md_first_in_at
+         from grouped
+         ${whereClause}
+         order by locator asc nulls last, part asc`
+      : `${inventoryBaseCte}
          select
            id,
            locator,
@@ -723,6 +782,23 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
   app.get('/api/inventory/listing-facets', { preHandler: requireOperational }, async (request) => {
     const query = inventoryFacetQuery.parse(request.query)
     const user = authUser(request)
+    const isGrouped = query.grouped === 'true'
+    if (isGrouped) {
+      const expression = inventoryGroupedFilterColumns[query.column]
+      if (!expression) {
+        throw new ApiError(400, 'Kolom filter tidak valid.')
+      }
+      const { rows } = await withUser(user.id, (client) =>
+        client.query(
+          `${inventoryBaseCte},
+  ${inventoryGroupedCte}
+         select distinct ${expression} as value
+         from grouped
+         order by value`
+        )
+      )
+      return rows.map((row) => String(row.value ?? ''))
+    }
     const expression = inventoryFilterColumns[query.column]
     const { rows } = await withUser(user.id, (client) =>
       client.query(

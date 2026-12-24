@@ -545,6 +545,63 @@ export async function getInventoryListing(
   }))
 }
 
+export interface InventoryGroupedRow {
+  id: string
+  locator: string
+  part: string
+  description: string
+  qty: number
+  item_ids: string[]
+  md: string
+  created_at: string
+  non_md_first_in_at: string | null
+}
+
+interface InventoryGroupedRaw {
+  id: string
+  locator: string | null
+  part: string | null
+  description: string | null
+  qty: number | string | null
+  item_ids: string[] | null
+  md: string | null
+  created_at: string
+  non_md_first_in_at: string | null
+}
+
+export interface InventoryGroupedParams {
+  q?: string
+  filters?: Partial<Record<'locator' | 'part' | 'description' | 'qty', string[]>>
+}
+
+export async function getGroupedInventoryListing(
+  params: InventoryGroupedParams = {}
+): Promise<InventoryGroupedRow[]> {
+  const query: Record<string, string | undefined> = {
+    scope: 'full',
+    grouped: 'true',
+    q: params.q,
+  }
+  if (params.filters) {
+    for (const [column, values] of Object.entries(params.filters)) {
+      if (!values) continue
+      query[`filter_${column}`] = JSON.stringify(values)
+    }
+  }
+  const rows = await http.get<InventoryGroupedRaw[]>('/api/inventory/listing', query)
+  return rows.map((row) => ({
+    id: row.id,
+    locator: row.locator ?? '',
+    part: row.part ?? '',
+    description: row.description ?? '',
+    qty: Number(row.qty ?? 0),
+    item_ids: Array.isArray(row.item_ids) ? row.item_ids : [],
+    md: row.md ?? '',
+    created_at: row.created_at,
+    non_md_first_in_at: row.non_md_first_in_at ?? null,
+  }))
+}
+
 export async function getInventoryTotals(): Promise<InventoryTotals> {
   const totals = await http.get<InventoryTotals>('/api/inventory/listing-totals')
   return {
@@ -554,9 +611,13 @@ export async function getInventoryTotals(): Promise<InventoryTotals> {
 }
 
 export async function getInventoryFacets(
-  column: 'locator' | 'part' | 'description' | 'qty' | 'md' | 'time'
+  column: 'locator' | 'part' | 'description' | 'qty' | 'md' | 'time',
+  options?: { grouped?: boolean }
 ): Promise<string[]> {
-  return http.get<string[]>('/api/inventory/listing-facets', { column })
+  return http.get<string[]>('/api/inventory/listing-facets', {
+    column,
+    grouped: options?.grouped ? 'true' : undefined,
+  })
 }
 
 const PIVOT_DATE_FORMAT = new Intl.DateTimeFormat('en-GB', {
@@ -732,11 +793,17 @@ export async function markItemThrow(itemId: string, note?: string): Promise<stri
 
 export async function bulkMarkItemsThrow(ids: string[], reason: string): Promise<number> {
   if (ids.length === 0) return 0
-  const result = await http.post<{ count: number }>('/api/items/bulk-throw', {
-    ids,
-    reason,
-  })
-  return result?.count ?? ids.length
+  const CHUNK_SIZE = 1000
+  let total = 0
+  for (let i = 0; i < ids.length; i += CHUNK_SIZE) {
+    const chunk = ids.slice(i, i + CHUNK_SIZE)
+    const result = await http.post<{ count: number }>('/api/items/bulk-throw', {
+      ids: chunk,
+      reason,
+    })
+    total += result?.count ?? chunk.length
+  }
+  return total
 }
 
 export interface LogRow {
