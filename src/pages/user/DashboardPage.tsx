@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect, useCallback } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Html5Qrcode } from 'html5-qrcode'
 import { useAuth } from '../../contexts/AuthContext'
 import {
@@ -17,8 +17,16 @@ import { PivotPage } from '../admin/PivotPage'
 
 type DashboardTab = 'transactions' | 'scan-out' | 'pivot' | 'profile'
 
+function parseDashboardTab(value: string | null): DashboardTab {
+  if (value === 'scan-out' || value === 'out') return 'scan-out'
+  if (value === 'pivot') return 'pivot'
+  if (value === 'profile') return 'profile'
+  return 'transactions'
+}
+
 export function DashboardPage() {
   const navigate = useNavigate()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { user, signOut } = useAuth()
   const isDesktop = user?.role === 'user-desktop'
 
@@ -29,7 +37,18 @@ export function DashboardPage() {
     }
   }, [user, navigate])
 
-  const [activeTab, setActiveTab] = useState<DashboardTab>('transactions')
+  const [activeTab, setActiveTab] = useState<DashboardTab>(() =>
+    parseDashboardTab(searchParams.get('tab'))
+  )
+
+  useEffect(() => {
+    const tabParam = searchParams.get('tab')
+    if (!tabParam) return
+    setActiveTab(parseDashboardTab(tabParam))
+    const next = new URLSearchParams(searchParams)
+    next.delete('tab')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams])
 
   // ─── STATE SCAN OUT ───────────────────────────────────────────────
   const [queue, setQueue] = useState<OutScanQueueItem[]>([])

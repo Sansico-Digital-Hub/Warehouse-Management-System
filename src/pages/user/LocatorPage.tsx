@@ -547,7 +547,7 @@ function LocatorPageContent({
   return (
     <div className="flex min-h-screen flex-col bg-surface-subtle pb-24">
       {/* Top Header */}
-      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-white/95 px-3 sm:px-4 py-3 backdrop-blur-sm">
+      <header className="sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-border bg-white/95 px-2.5 sm:px-4 py-3 backdrop-blur-sm">
         <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
           <button
             type="button"
@@ -590,8 +590,17 @@ function LocatorPageContent({
               navigate(`/locators/${target.id}?mode=${mode}`, { replace: true })
             }
             onOpenChange={setIsSwitcherOpen}
-            className={isDesktop ? 'w-44 sm:w-60' : 'w-32 sm:w-52'}
+            className={isDesktop ? 'w-36 sm:w-60' : 'w-[104px] sm:w-52'}
           />
+          <button
+            type="button"
+            onClick={() => navigate('/?tab=scan-out')}
+            className="flex h-10 shrink-0 items-center gap-1 rounded-xl border border-primary-200 bg-primary-50 px-2.5 sm:px-3 text-xs font-bold text-primary-700 hover:bg-primary-100 active:scale-95 transition-colors"
+            title="Open Scan OUT"
+          >
+            <span className="material-symbols-rounded hidden sm:inline text-base">output</span>
+            <span>OUT</span>
+          </button>
           {/* QR View button (hidden for user-desktop) */}
           {!isDesktop && (
             <button
