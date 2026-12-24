@@ -53,7 +53,7 @@ export default function App() {
             <Route path="/qr-test" element={<QrTestPage />} />
             <Route path="/print-test" element={<PrintTestPage />} />
 
-            {/* Main Staff Dashboard: 3 Pages (IN/MOVE/OUT Buttons, OUT Scanner, Profile) */}
+            {/* Main Staff Dashboard: 4 Tabs (Transactions, Scan OUT, Pivot, Profile) */}
             <Route
               path="/"
               element={

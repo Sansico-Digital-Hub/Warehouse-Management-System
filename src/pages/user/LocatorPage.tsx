@@ -490,10 +490,10 @@ export function LocatorPage() {
         <p className="mt-1 text-xs text-ink-secondary">{error}</p>
         <button
           type="button"
-          onClick={() => navigate('/')}
+          onClick={() => navigate(`/locators?mode=${mode}`)}
           className="btn-primary mt-4"
         >
-          Back to Home
+          Back to Locator List
         </button>
       </div>
     )
@@ -506,9 +506,9 @@ export function LocatorPage() {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => navigate('/')}
+            onClick={() => navigate(`/locators?mode=${mode}`)}
             className="flex h-10 w-10 items-center justify-center rounded-xl border border-border bg-white text-ink hover:bg-surface-muted active:scale-95"
-            title="Back to Home"
+            title="Back to Locator List"
           >
             <span className="material-symbols-rounded text-xl">arrow_back</span>
           </button>
@@ -541,7 +541,7 @@ export function LocatorPage() {
           {!isDesktop && (
             <button
               type="button"
-              onClick={() => navigate(`/locators/${locator.id}/qr`)}
+              onClick={() => navigate(`/locators/${locator.id}/qr?mode=${mode}`)}
               className="flex h-10 items-center gap-1 px-3 rounded-xl border border-border bg-white text-ink-secondary hover:text-ink active:scale-95 text-xs font-semibold"
               title="Open QR Viewer"
             >

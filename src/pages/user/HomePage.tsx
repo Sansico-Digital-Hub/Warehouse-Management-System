@@ -342,6 +342,7 @@ export function HomePage() {
         isOpen={isAddModalOpen}
         onClose={() => setIsAddModalOpen(false)}
         onSuccess={() => loadData()}
+        mode={mode}
       />
     </div>
   )

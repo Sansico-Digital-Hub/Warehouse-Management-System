@@ -6,8 +6,82 @@ const DEFAULT_OUT_DIR = path.resolve('database', 'queryData')
 const BATCH_SIZE = 500
 const SPECIAL_LOCATORS = new Set(['OUT', 'THROW', 'RE', 'RETURN'])
 
-const inputPath = path.resolve(process.argv[2] ?? DEFAULT_INPUT)
-const outputDir = path.resolve(process.argv[3] ?? DEFAULT_OUT_DIR)
+function parseCliArgs(argv) {
+  let outDir = DEFAULT_OUT_DIR
+  let monthsFilter = null
+  let activeOnly = false
+  let singleFile = null
+  const positional = []
+
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i]
+    if (arg === '--out') {
+      if (i + 1 >= argv.length) throw new Error('--out requires a directory path')
+      outDir = path.resolve(argv[++i])
+    } else if (arg.startsWith('--out=')) {
+      outDir = path.resolve(arg.slice('--out='.length))
+    } else if (arg === '--months') {
+      if (i + 1 >= argv.length) throw new Error('--months requires a value like 2026-04..2026-12')
+      monthsFilter = parseMonthsFilter(argv[++i])
+    } else if (arg.startsWith('--months=')) {
+      monthsFilter = parseMonthsFilter(arg.slice('--months='.length))
+    } else if (arg === '--active-only') {
+      activeOnly = true
+    } else if (arg === '--single-file') {
+      if (i + 1 >= argv.length) throw new Error('--single-file requires a filename')
+      singleFile = path.basename(argv[++i])
+    } else if (arg.startsWith('--single-file=')) {
+      singleFile = path.basename(arg.slice('--single-file='.length))
+    } else {
+      positional.push(arg)
+    }
+  }
+
+  let inputPaths
+  // Keep legacy compatibility: node script.mjs <input.xml> <outputDir>
+  if (
+    positional.length === 2 &&
+    !positional[1].toLowerCase().endsWith('.xml') &&
+    outDir === DEFAULT_OUT_DIR
+  ) {
+    inputPaths = [path.resolve(positional[0])]
+    outDir = path.resolve(positional[1])
+  } else if (positional.length === 0) {
+    inputPaths = [DEFAULT_INPUT]
+  } else {
+    inputPaths = positional.map((p) => path.resolve(p))
+  }
+
+  return { inputPaths, outDir, monthsFilter, activeOnly, singleFile }
+}
+
+function parseMonthsFilter(spec) {
+  const trimmed = spec.trim()
+  const rangeMatch = /^(\d{4}-\d{2})\.\.(\d{4}-\d{2})$/.exec(trimmed)
+  if (rangeMatch) {
+    const [, from, to] = rangeMatch
+    if (from > to) throw new Error(`Invalid --months range: ${trimmed}`)
+    return {
+      label: `${from}..${to}`,
+      matches: (monthKey) => monthKey >= from && monthKey <= to,
+    }
+  }
+
+  const parts = trimmed
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean)
+  for (const p of parts) {
+    if (!/^\d{4}-\d{2}$/.test(p)) {
+      throw new Error(`Invalid month key in --months: "${p}" (expected YYYY-MM)`)
+    }
+  }
+  const set = new Set(parts)
+  return {
+    label: [...set].sort().join(', '),
+    matches: (monthKey) => set.has(monthKey),
+  }
+}
 
 function decodeXmlEntities(value) {
   return value.replace(/&(#x[0-9a-fA-F]+|#[0-9]+|amp|lt|gt|quot|apos);/g, (match, entity) => {
@@ -52,137 +126,136 @@ function toPgTimestamp(isoLocal) {
   return trimmed
 }
 
+function toEpochSeconds(isoLocal) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})$/.exec(isoLocal.trim())
+  if (!match) return Number.NaN
+  return (
+    Date.UTC(
+      Number(match[1]),
+      Number(match[2]) - 1,
+      Number(match[3]),
+      Number(match[4]),
+      Number(match[5]),
+      Number(match[6])
+    ) / 1000
+  )
+}
+
 function sqlLiteral(value) {
   if (value === null || value === undefined) return 'NULL'
   return `'${String(value).replace(/'/g, "''")}'`
 }
 
-function main() {
-  if (!fs.existsSync(inputPath)) {
-    throw new Error(`Input XML file not found: ${inputPath}`)
-  }
+function collapseOneSecondBursts(sortedEvents, matchSameKey) {
+  if (sortedEvents.length <= 1) return { deduped: sortedEvents, collapsed: 0 }
 
-  console.log(`Reading ${inputPath} ...`)
-  const xmlText = fs.readFileSync(inputPath, 'utf8')
-  const blocks = xmlText.match(/<Trx_Current>[\s\S]*?<\/Trx_Current>/g) ?? []
-  console.log(`Parsed ${blocks.length} raw <Trx_Current> records.`)
+  const deduped = []
+  let collapsed = 0
 
-  const groups = new Map()
-  const standalone = []
-
-  for (let idx = 0; idx < blocks.length; idx += 1) {
-    const block = blocks[idx]
-    const part = extractTag(block, 'Part').toUpperCase()
-    const rawQty = extractTag(block, 'Qty')
-    const parsedQty = Number.parseInt(rawQty, 10)
-    const qty = Number.isNaN(parsedQty) || parsedQty < 0 ? 0 : parsedQty
-    const rawUniq = extractTag(block, 'Unique').toUpperCase()
-    const uniq = rawUniq.length > 0 ? rawUniq : null
-    const loc = extractTag(block, 'Locator').toUpperCase()
-    const time = extractTag(block, 'Time')
-
-    if (!time) continue
-
-    const record = { idx, part, qty, uniq, loc, time }
-    if (uniq === null) {
-      standalone.push([record])
+  for (const event of sortedEvents) {
+    if (deduped.length === 0) {
+      deduped.push(event)
+      continue
+    }
+    const prev = deduped[deduped.length - 1]
+    const delta = event.epochSec - prev.epochSec
+    if (
+      matchSameKey(prev, event) &&
+      !Number.isNaN(delta) &&
+      delta >= 0 &&
+      delta <= 1
+    ) {
+      // Keep the LAST event in a <= 1s duplicate burst
+      deduped[deduped.length - 1] = event
+      collapsed += 1
     } else {
-      let bucket = groups.get(uniq)
-      if (!bucket) {
-        bucket = []
-        groups.set(uniq, bucket)
-      }
-      bucket.push(record)
+      deduped.push(event)
     }
   }
 
-  const allGroups = [...groups.values(), ...standalone]
-  const finalRows = []
+  return { deduped, collapsed }
+}
 
-  let recoveredBlankParts = 0
-  let fallbackBlankParts = 0
+function buildFinalRow(evs) {
+  let part = ''
+  let firstInTime = null
+  let lastRack = null
+  let prevRack = null
 
-  for (const evs of allGroups) {
-    evs.sort((a, b) => a.time.localeCompare(b.time) || a.idx - b.idx)
-
-    let part = ''
-    let firstInTime = null
-    let lastRack = null
-    let prevRack = null
-
-    for (const e of evs) {
-      if (e.part) part = e.part
-      if (e.loc && !SPECIAL_LOCATORS.has(e.loc)) {
-        if (!firstInTime) firstInTime = e.time
-        if (lastRack && lastRack !== e.loc) {
-          prevRack = lastRack
-        }
-        lastRack = e.loc
+  for (const e of evs) {
+    if (e.part) part = e.part
+    if (e.loc && !SPECIAL_LOCATORS.has(e.loc)) {
+      if (!firstInTime) firstInTime = e.time
+      if (lastRack && lastRack !== e.loc) {
+        prevRack = lastRack
       }
+      lastRack = e.loc
     }
+  }
 
-    const last = evs[evs.length - 1]
-    if (!last.part) {
-      if (part) recoveredBlankParts += 1
-      else fallbackBlankParts += 1
-    }
+  const last = evs[evs.length - 1]
+  const recoveredBlankPart = !last.part && Boolean(part)
+  const fallbackBlankPart = !last.part && !part
 
-    const finalPart = last.part || part || '-'
-    const finalQty = last.qty
-    const uniq = last.uniq
-    const eventTime = last.time
-    const resolvedFirstIn = firstInTime || evs[0].time
-    const monthKey = eventTime.slice(0, 7)
-    const locatorCode = lastRack || '-'
+  const finalPart = last.part || part || '-'
+  const finalQty = last.qty
+  const uniq = last.uniq
+  const eventTime = last.time
+  const resolvedFirstIn = firstInTime || evs[0].time
+  const monthKey = eventTime.slice(0, 7)
+  const locatorCode = lastRack || '-'
 
-    let eventKind
-    let itemStatus
-    let keterangan = null
-    let throwReason = null
-    let dispatchedAt = null
-    let dispatchedBy = null
-    let dispatchNote = null
-    let createdAt = eventTime
-    const updatedAt = eventTime
-    let summaryCategory
+  let eventKind
+  let itemStatus
+  let keterangan = null
+  let throwReason = null
+  let dispatchedAt = null
+  let dispatchedBy = null
+  let dispatchNote = null
+  let createdAt = eventTime
+  const updatedAt = eventTime
+  let summaryCategory
 
-    if (last.loc === 'OUT') {
-      eventKind = 'OUT'
-      summaryCategory = 'OUT'
-      itemStatus = 'dispatched'
-      keterangan = 'OUT'
-      dispatchedAt = eventTime
-      dispatchedBy = 'USER'
-      dispatchNote = 'OUT'
-      createdAt = eventTime
-    } else if (last.loc === 'THROW') {
-      eventKind = 'THROW'
-      summaryCategory = 'THROW'
-      itemStatus = 'dispatched'
-      keterangan = 'THROW'
-      createdAt = resolvedFirstIn
-    } else if (last.loc === 'RE' || last.loc === 'RETURN') {
-      eventKind = 'THROW'
-      summaryCategory = `THROW: ${last.loc}`
-      itemStatus = 'dispatched'
-      keterangan = 'THROW'
-      throwReason = last.loc
-      createdAt = resolvedFirstIn
-    } else if (prevRack) {
-      eventKind = 'MOVE'
-      summaryCategory = 'MOVE'
-      itemStatus = 'in_storage'
-      keterangan = `Moved from ${prevRack} to ${lastRack}`
-      createdAt = eventTime
-    } else {
-      eventKind = 'IN'
-      summaryCategory = 'IN'
-      itemStatus = 'in_storage'
-      keterangan = null
-      createdAt = eventTime
-    }
+  if (last.loc === 'OUT') {
+    eventKind = 'OUT'
+    summaryCategory = 'OUT'
+    itemStatus = 'dispatched'
+    keterangan = 'OUT'
+    dispatchedAt = eventTime
+    dispatchedBy = 'USER'
+    dispatchNote = 'OUT'
+    createdAt = eventTime
+  } else if (last.loc === 'THROW') {
+    eventKind = 'THROW'
+    summaryCategory = 'THROW'
+    itemStatus = 'dispatched'
+    keterangan = 'THROW'
+    createdAt = resolvedFirstIn
+  } else if (last.loc === 'RE' || last.loc === 'RETURN') {
+    eventKind = 'THROW'
+    summaryCategory = `THROW: ${last.loc}`
+    itemStatus = 'dispatched'
+    keterangan = 'THROW'
+    throwReason = last.loc
+    createdAt = resolvedFirstIn
+  } else if (prevRack) {
+    eventKind = 'MOVE'
+    summaryCategory = 'MOVE'
+    itemStatus = 'in_storage'
+    keterangan = `Moved from ${prevRack} to ${lastRack}`
+    createdAt = eventTime
+  } else {
+    eventKind = 'IN'
+    summaryCategory = 'IN'
+    itemStatus = 'in_storage'
+    keterangan = null
+    createdAt = eventTime
+  }
 
-    finalRows.push({
+  return {
+    recoveredBlankPart,
+    fallbackBlankPart,
+    row: {
       monthKey,
       summaryCategory,
       part: finalPart,
@@ -201,27 +274,134 @@ function main() {
       createdAt: toPgTimestamp(createdAt),
       updatedAt: toPgTimestamp(updatedAt),
       sortTime: eventTime,
-    })
+    },
+  }
+}
+
+function main() {
+  const { inputPaths, outDir, monthsFilter, activeOnly, singleFile } = parseCliArgs(
+    process.argv.slice(2)
+  )
+
+  for (const p of inputPaths) {
+    if (!fs.existsSync(p)) {
+      throw new Error(`Input XML file not found: ${p}`)
+    }
   }
 
-  const byMonth = new Map()
+  const groups = new Map()
+  const blankUniqGroups = new Map()
+  let totalRawRecords = 0
+  let globalIdx = 0
+
+  for (const inputPath of inputPaths) {
+    console.log(`Reading ${inputPath} ...`)
+    const xmlText = fs.readFileSync(inputPath, 'utf8')
+    const blocks = xmlText.match(/<Trx_Current>[\s\S]*?<\/Trx_Current>/g) ?? []
+    totalRawRecords += blocks.length
+    console.log(`  Parsed ${blocks.length} raw <Trx_Current> records.`)
+
+    for (let i = 0; i < blocks.length; i += 1) {
+      const block = blocks[i]
+      const part = extractTag(block, 'Part').toUpperCase()
+      const rawQty = extractTag(block, 'Qty')
+      const parsedQty = Number.parseInt(rawQty, 10)
+      const qty = Number.isNaN(parsedQty) || parsedQty < 0 ? 0 : parsedQty
+      const rawUniq = extractTag(block, 'Unique').toUpperCase()
+      const uniq = rawUniq.length > 0 ? rawUniq : null
+      const loc = extractTag(block, 'Locator').toUpperCase()
+      const time = extractTag(block, 'Time')
+
+      if (!time) continue
+
+      const record = {
+        idx: globalIdx++,
+        part,
+        qty,
+        uniq,
+        loc,
+        time,
+        epochSec: toEpochSeconds(time),
+      }
+
+      if (uniq === null) {
+        const key = `${part}|${qty}|${loc}`
+        let bucket = blankUniqGroups.get(key)
+        if (!bucket) {
+          bucket = []
+          blankUniqGroups.set(key, bucket)
+        }
+        bucket.push(record)
+      } else {
+        let bucket = groups.get(uniq)
+        if (!bucket) {
+          bucket = []
+          groups.set(uniq, bucket)
+        }
+        bucket.push(record)
+      }
+    }
+  }
+
+  const finalRows = []
+  let recoveredBlankParts = 0
+  let fallbackBlankParts = 0
+  let collapsedUniqueBursts = 0
+  let collapsedBlankBursts = 0
+
+  // 1. Non-null Unique groups: sort -> collapse <= 1s same-locator bursts (keep last) -> 1 final row
+  for (const evs of groups.values()) {
+    evs.sort((a, b) => a.time.localeCompare(b.time) || a.idx - b.idx)
+    const { deduped, collapsed } = collapseOneSecondBursts(
+      evs,
+      (prev, curr) => prev.loc === curr.loc
+    )
+    collapsedUniqueBursts += collapsed
+
+    const built = buildFinalRow(deduped)
+    if (built.recoveredBlankPart) recoveredBlankParts += 1
+    if (built.fallbackBlankPart) fallbackBlankParts += 1
+    finalRows.push(built.row)
+  }
+
+  // 2. Blank-Unique records: grouped by part|qty|loc -> collapse <= 1s bursts (keep last) -> 1 row per surviving event
+  for (const evs of blankUniqGroups.values()) {
+    evs.sort((a, b) => a.time.localeCompare(b.time) || a.idx - b.idx)
+    const { deduped, collapsed } = collapseOneSecondBursts(evs, () => true)
+    collapsedBlankBursts += collapsed
+
+    for (const ev of deduped) {
+      const built = buildFinalRow([ev])
+      if (built.recoveredBlankPart) recoveredBlankParts += 1
+      if (built.fallbackBlankPart) fallbackBlankParts += 1
+      finalRows.push(built.row)
+    }
+  }
+
+  const byBucket = new Map()
   for (const row of finalRows) {
-    let bucket = byMonth.get(row.monthKey)
+    if (monthsFilter && !monthsFilter.matches(row.monthKey)) continue
+    if (activeOnly && row.eventKind !== 'IN' && row.eventKind !== 'MOVE') continue
+    const key = singleFile ?? row.monthKey
+    let bucket = byBucket.get(key)
     if (!bucket) {
       bucket = []
-      byMonth.set(row.monthKey, bucket)
+      byBucket.set(key, bucket)
     }
     bucket.push(row)
   }
 
-  fs.mkdirSync(outputDir, { recursive: true })
+  fs.mkdirSync(outDir, { recursive: true })
 
-  const sourceBasename = path.basename(inputPath)
-  const monthKeys = [...byMonth.keys()].sort()
+  const sourceLabel =
+    inputPaths.length === 1
+      ? path.basename(inputPaths[0])
+      : inputPaths.map((p) => path.basename(p)).join(', ')
+  const bucketKeys = [...byBucket.keys()].sort()
   const generatedFiles = []
 
-  for (const monthKey of monthKeys) {
-    const rows = byMonth.get(monthKey)
+  for (const bucketKey of bucketKeys) {
+    const rows = byBucket.get(bucketKey)
     rows.sort(
       (a, b) =>
         a.sortTime.localeCompare(b.sortTime) ||
@@ -242,16 +422,25 @@ function main() {
       if (r.qty === 0) zeroQtyCount += 1
     }
 
-    const fileSuffix = monthKey.replace('-', '_')
-    const outFileName = `import_log_${fileSuffix}.sql`
-    const outFilePath = path.join(outputDir, outFileName)
+    const outFileName = singleFile
+      ? singleFile
+      : `import_log_${bucketKey.replace('-', '_')}.sql`
+    const outFilePath = path.join(outDir, outFileName)
+    const rangeLabel = singleFile
+      ? monthsFilter
+        ? monthsFilter.label
+        : 'all months'
+      : bucketKey
 
     const lines = []
     lines.push('-- ============================================================')
     lines.push(`-- ${outFileName}`)
-    lines.push(`-- Source XML : ${sourceBasename}`)
-    lines.push(`-- Month      : ${monthKey}`)
-    lines.push(`-- Total rows : ${rows.length} (1 final-state row per Unique)`)
+    lines.push(`-- Source XML : ${sourceLabel}`)
+    lines.push(`-- Month      : ${rangeLabel}`)
+    if (activeOnly) {
+      lines.push('-- Active only: YES (only IN & MOVE in_storage rows; OUT/THROW excluded)')
+    }
+    lines.push(`-- Total rows : ${rows.length} (1 final-state row per Unique, <=1s bursts collapsed to last)`)
     lines.push('-- Breakdown  :')
     lines.push(`--   IN            : ${counts.IN}`)
     lines.push(`--   MOVE          : ${counts.MOVE}`)
@@ -262,8 +451,8 @@ function main() {
     lines.push(`--   (qty = 0 rows : ${zeroQtyCount} — inserted into items & log_entry, skipped in trx_current)`)
     lines.push('-- Attribution: Default USER account (NIK: USER, Name: User)')
     lines.push('-- Prereq     : Run database/migrations/000_main_query.sql first so')
-    lines.push('--              public.profiles contains NIK = \'USER\'.')
-    lines.push('-- Idempotent : Safe to re-run; already imported Unique codes are skipped.')
+    lines.push("--              public.profiles contains NIK = 'USER' and items has no is_manual column.")
+    lines.push('-- Idempotent : Safe to re-run; skips same/newer rows and replaces older prior-month rows.')
     lines.push('-- ============================================================')
     lines.push('')
     lines.push('BEGIN;')
@@ -335,7 +524,7 @@ function main() {
       lines.push('')
     }
 
-    lines.push('-- Remove rows already imported in public.items (idempotency guard)')
+    lines.push('-- 1. Skip rows already present in public.items with the same or newer event timestamp (idempotency guard)')
     lines.push('DELETE FROM _tmp_import_log s')
     lines.push('WHERE (')
     lines.push('  s.unique_id IS NOT NULL')
@@ -344,6 +533,7 @@ function main() {
     lines.push('    WHERE i.deleted_at IS NULL')
     lines.push('      AND i.unique_id IS NOT NULL')
     lines.push('      AND upper(trim(i.unique_id)) = upper(trim(s.unique_id))')
+    lines.push("      AND (CASE WHEN upper(trim(coalesce(i.keterangan, ''))) = 'THROW' THEN i.updated_at ELSE i.created_at END) >= s.updated_at")
     lines.push('  )')
     lines.push(') OR (')
     lines.push('  s.unique_id IS NULL')
@@ -353,10 +543,23 @@ function main() {
     lines.push('      AND i.unique_id IS NULL')
     lines.push('      AND i.item_name = s.part')
     lines.push('      AND i.qty = s.qty')
-    lines.push('      AND i.created_at = s.created_at')
+    lines.push("      AND (CASE WHEN upper(trim(coalesce(i.keterangan, ''))) = 'THROW' THEN i.updated_at ELSE i.created_at END) = s.updated_at")
     lines.push("      AND coalesce(i.keterangan, '') = coalesce(s.keterangan, '')")
     lines.push('  )')
     lines.push(');')
+    lines.push('')
+
+    lines.push('-- 2. Replace older prior-month rows for the same Unique (e.g. IN in Mar -> OUT/THROW/MOVE in Apr)')
+    lines.push('--    Using DELETE + INSERT avoids firing the BEFORE UPDATE items_updated_at trigger.')
+    lines.push('DELETE FROM public.items i')
+    lines.push('WHERE i.deleted_at IS NULL')
+    lines.push('  AND i.unique_id IS NOT NULL')
+    lines.push('  AND EXISTS (')
+    lines.push('    SELECT 1 FROM _tmp_import_log s')
+    lines.push('    WHERE s.unique_id IS NOT NULL')
+    lines.push('      AND upper(trim(s.unique_id)) = upper(trim(i.unique_id))')
+    lines.push("      AND (CASE WHEN upper(trim(coalesce(i.keterangan, ''))) = 'THROW' THEN i.updated_at ELSE i.created_at END) < s.updated_at")
+    lines.push('  );')
     lines.push('')
 
     lines.push('-- Ensure all parts exist in public.parts_master (FK from trx_current)')
@@ -564,15 +767,23 @@ function main() {
   }
 
   console.log('')
-  console.log(`Total final-state rows: ${finalRows.length}`)
+  console.log(`Total raw records parsed: ${totalRawRecords}`)
+  console.log(`Total final-state rows (all inputs): ${finalRows.length}`)
+  console.log(`Collapsed <=1s duplicate bursts (Unique): ${collapsedUniqueBursts}`)
+  console.log(`Collapsed <=1s duplicate bursts (blank Unique): ${collapsedBlankBursts}`)
   console.log(`Blank parts recovered from earlier events: ${recoveredBlankParts}`)
   console.log(`Blank parts defaulted to '-': ${fallbackBlankParts}`)
+  if (monthsFilter) console.log(`Output month filter: ${monthsFilter.label}`)
+  if (activeOnly) console.log('Active only filter: YES (IN & MOVE only)')
+  if (singleFile) console.log(`Single output file: ${singleFile}`)
   console.log('Generated files:')
   for (const info of generatedFiles) {
     const mb = (info.bytes / (1024 * 1024)).toFixed(2)
-    console.log(`  - ${info.file}: ${info.rows} rows (${mb} MB) |`, JSON.stringify(info.counts))
+    console.log(
+      `  - ${info.file}: ${info.rows} rows (${mb} MB, qty=0: ${info.zeroQtyCount}) |`,
+      JSON.stringify(info.counts)
+    )
   }
 }
 
 main()
-

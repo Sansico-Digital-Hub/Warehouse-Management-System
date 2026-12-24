@@ -8,9 +8,10 @@ interface Props {
   isOpen: boolean
   onClose: () => void
   onSuccess?: (locator: Locator) => void
+  mode?: 'in' | 'move'
 }
 
-export function AddLocatorModal({ isOpen, onClose, onSuccess }: Props) {
+export function AddLocatorModal({ isOpen, onClose, onSuccess, mode: locatorMode = 'in' }: Props) {
   const navigate = useNavigate()
   const [code, setCode] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -131,7 +132,7 @@ export function AddLocatorModal({ isOpen, onClose, onSuccess }: Props) {
       const created = await createLocator(trimmedCode)
       if (onSuccess) onSuccess(created)
       onClose()
-      navigate(`/locators/${created.id}`)
+      navigate(`/locators/${created.id}?mode=${locatorMode}`)
     } catch (err: any) { // eslint-disable-line @typescript-eslint/no-explicit-any
       if (err?.code === '23505') {
         const found = await getLocatorByCode(trimmedCode)
@@ -190,7 +191,7 @@ export function AddLocatorModal({ isOpen, onClose, onSuccess }: Props) {
               type="button"
               onClick={() => {
                 onClose()
-                navigate(`/locators/${existingLocator.id}`)
+                navigate(`/locators/${existingLocator.id}?mode=${locatorMode}`)
               }}
               className="mt-1 flex items-center justify-center gap-2 rounded-xl bg-[#1E3A8A] px-4 py-2.5 text-xs font-semibold text-white active:scale-95 shadow-sm"
             >

@@ -230,8 +230,8 @@ export function QRPage() {
   }, [items, locatorCode, print, today, bomParts])
 
   const handleBack = () => {
-    if (id) navigate(`/locators/${id}`)
-    else navigate('/')
+    if (id) navigate(`/locators/${id}${location.search}`)
+    else navigate('/locators')
   }
 
   if (isLoading) {

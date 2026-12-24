@@ -15,6 +15,8 @@ import { adminHomePath } from '../../lib/auth'
 import { PivotPage } from '../admin/PivotPage'
 
 
+type DashboardTab = 'transactions' | 'scan-out' | 'pivot' | 'profile'
+
 export function DashboardPage() {
   const navigate = useNavigate()
   const { user, signOut } = useAuth()
@@ -27,8 +29,7 @@ export function DashboardPage() {
     }
   }, [user, navigate])
 
-  // 1 = Pivot, 2 = Transactions, 3 = Scan OUT, 4 = Profile
-  const [activeTab, setActiveTab] = useState<1 | 2 | 3 | 4>(1)
+  const [activeTab, setActiveTab] = useState<DashboardTab>('transactions')
 
   // ─── STATE SCAN OUT ───────────────────────────────────────────────
   const [queue, setQueue] = useState<OutScanQueueItem[]>([])
@@ -71,7 +72,7 @@ export function DashboardPage() {
     const directive = normaliseScanLocator(raw)
     if (directive === 'OUT') {
       showScanToast('success', 'OUT - opening Scan OUT')
-      setActiveTab(3)
+      setActiveTab('scan-out')
       return
     }
     if (directive === 'IN') {
@@ -109,7 +110,7 @@ export function DashboardPage() {
 
   // Stop camera on tab switch
   useEffect(() => {
-    if (activeTab !== 3) {
+    if (activeTab !== 'scan-out') {
       if (html5QrCodeRef.current?.isScanning) {
         html5QrCodeRef.current.stop().catch(() => { })
       }
@@ -145,7 +146,7 @@ export function DashboardPage() {
 
   // Keep input focused for continuous hardware scanning on Scan OUT tab (Identical to LocatorPage)
   useEffect(() => {
-    if (activeTab === 3 && !isCameraActive && !isSubmitting && !isLogoutModalOpen) {
+    if (activeTab === 'scan-out' && !isCameraActive && !isSubmitting && !isLogoutModalOpen) {
       scanInputRef.current?.focus()
     }
   }, [activeTab, isCameraActive, isSubmitting, isLogoutModalOpen, queue])
@@ -153,7 +154,7 @@ export function DashboardPage() {
   // Keep input focused when user clicks anywhere on Scan OUT tab (unless clicking buttons/inputs)
   useEffect(() => {
     const handleGlobalClick = (e: MouseEvent) => {
-      if (activeTab !== 3 || isCameraActive || isSubmitting || isLogoutModalOpen) return
+      if (activeTab !== 'scan-out' || isCameraActive || isSubmitting || isLogoutModalOpen) return
       const target = e.target as HTMLElement | null
       if (target?.closest('button, a, input, select, textarea, [role="button"]')) return
       scanInputRef.current?.focus()
@@ -351,7 +352,7 @@ export function DashboardPage() {
 
   return (
     <div
-      className={`h-screen w-full bg-[#F8FAFC] text-[#0F172A] antialiased flex flex-col fixed inset-0 ${activeTab === 3 ? 'overflow-y-auto' : 'overflow-hidden'
+      className={`h-screen w-full bg-[#F8FAFC] text-[#0F172A] antialiased flex flex-col fixed inset-0 ${activeTab === 'scan-out' ? 'overflow-y-auto' : 'overflow-hidden'
         }`}
     >
       {/* Hidden input keeps the hardware wedge scanner connected (regular users) */}
@@ -433,17 +434,17 @@ export function DashboardPage() {
 
       {/* ─── Main Content ─── */}
       <main
-        className={`flex-1 w-full ${activeTab === 1
+        className={`flex-1 w-full ${activeTab === 'pivot'
           ? 'min-h-0 overflow-hidden flex pb-[60px]'
-          : activeTab === 3
+          : activeTab === 'scan-out'
             ? 'flex flex-col gap-4 pb-44 px-4 py-5 max-w-lg mx-auto'
             : 'flex flex-col justify-center gap-5 pb-24 overflow-hidden px-4 py-5 max-w-lg mx-auto'
           }`}
       >
         {/* ============================================================== */}
-        {/* PAGE 1: PIVOT RECOMMENDATION (DEFAULT LANDING PAGE)            */}
+        {/* PIVOT RECOMMENDATION                                           */}
         {/* ============================================================== */}
-        {activeTab === 1 && (
+        {activeTab === 'pivot' && (
           <div className="flex h-full w-full min-h-0 animate-fadeIn">
             <PivotPage
               hideHeader
@@ -453,9 +454,9 @@ export function DashboardPage() {
         )}
 
         {/* ============================================================== */}
-        {/* PAGE 2: TRANSACTIONS (3 TACTILE CARDS CENTERED & NO-SCROLL)     */}
+        {/* TRANSACTIONS (DEFAULT LANDING PAGE)                            */}
         {/* ============================================================== */}
-        {activeTab === 2 && (
+        {activeTab === 'transactions' && (
           <div className="flex flex-col gap-4 w-full animate-fadeIn my-auto">
             {/* Hand scanner directive input (PC role only) */}
             {isDesktop && (
@@ -511,7 +512,7 @@ export function DashboardPage() {
               {/* 3. OUT — Stock Out */}
               <button
                 type="button"
-                  onClick={() => setActiveTab(3)}
+                  onClick={() => setActiveTab('scan-out')}
                   className="w-full min-h-[80px] bg-white border border-[#CBD5E1] hover:border-[#1E3A8A] active:scale-[0.98] rounded-xl px-4 py-4 flex items-center justify-between gap-3 text-left transition-all shadow-xs"
                 >
                   <div className="flex items-center gap-4 min-w-0">
@@ -531,9 +532,9 @@ export function DashboardPage() {
         )}
 
         {/* ============================================================== */}
-        {/* PAGE 3: SCAN OUT (SCROLLABLE & CAMERA AT BOTTOM LIKE IN)       */}
+        {/* SCAN OUT (SCROLLABLE & CAMERA AT BOTTOM LIKE IN)               */}
         {/* ============================================================== */}
-        {activeTab === 3 && (
+        {activeTab === 'scan-out' && (
           <div className="flex flex-col gap-4 animate-fadeIn">
             {/* Live Scanned Items Queue */}
             <section aria-label="Scan OUT Queue" className="flex flex-col gap-3">
@@ -619,9 +620,9 @@ export function DashboardPage() {
         )}
 
         {/* ============================================================== */}
-        {/* PAGE 4: USER PROFILE                                          */}
+        {/* USER PROFILE                                                   */}
         {/* ============================================================== */}
-        {activeTab === 4 && (
+        {activeTab === 'profile' && (
           <div className="flex flex-col gap-4 w-full animate-fadeIn my-auto">
             {/* Profile Identity Card */}
             <section
@@ -708,7 +709,7 @@ export function DashboardPage() {
       </main>
 
       {/* Fixed Bottom Actions for Scan OUT tab */}
-      {activeTab === 3 && (
+      {activeTab === 'scan-out' && (
         <div className="fixed bottom-14 inset-x-0 bg-white/95 backdrop-blur-sm border-t border-[#E2E8F0] px-4 py-2.5 z-30 flex flex-col gap-2">
           {isDesktop ? (
             /* Hand scanner bar (user-desktop) */
@@ -753,72 +754,72 @@ export function DashboardPage() {
         className="fixed bottom-0 inset-x-0 bg-white border-t border-[#E2E8F0] z-30 px-2 py-1.5 shrink-0"
       >
         <div className="grid grid-cols-4 gap-1 max-w-lg mx-auto">
-          {/* Tab 1: Pivot */}
+          {/* Tab 1: Transactions */}
           <button
             type="button"
-            onClick={() => setActiveTab(1)}
-            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 1
+            onClick={() => setActiveTab('transactions')}
+            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 'transactions'
               ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
               : 'text-[#475569] hover:bg-[#F8FAFC]'
               }`}
           >
             <span
               className="material-symbols-outlined text-[20px]"
-              style={{ fontVariationSettings: activeTab === 1 ? "'FILL' 1" : "'FILL' 0" }}
-            >
-              pivot_table_chart
-            </span>
-            <span className="text-[11px] font-semibold">Pivot</span>
-          </button>
-
-          {/* Tab 2: Transactions */}
-          <button
-            type="button"
-            onClick={() => setActiveTab(2)}
-            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 2
-              ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
-              : 'text-[#475569] hover:bg-[#F8FAFC]'
-              }`}
-          >
-            <span
-              className="material-symbols-outlined text-[20px]"
-              style={{ fontVariationSettings: activeTab === 2 ? "'FILL' 1" : "'FILL' 0" }}
+              style={{ fontVariationSettings: activeTab === 'transactions' ? "'FILL' 1" : "'FILL' 0" }}
             >
               dashboard
             </span>
             <span className="text-[11px] font-semibold">Transactions</span>
           </button>
 
-          {/* Tab 3: Scan OUT */}
+          {/* Tab 2: Scan OUT */}
           <button
             type="button"
-            onClick={() => setActiveTab(3)}
-            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 3
+            onClick={() => setActiveTab('scan-out')}
+            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 'scan-out'
               ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
               : 'text-[#475569] hover:bg-[#F8FAFC]'
               }`}
           >
             <span
               className="material-symbols-outlined text-[20px]"
-              style={{ fontVariationSettings: activeTab === 3 ? "'FILL' 1" : "'FILL' 0" }}
+              style={{ fontVariationSettings: activeTab === 'scan-out' ? "'FILL' 1" : "'FILL' 0" }}
             >
               barcode_scanner
             </span>
             <span className="text-[11px] font-semibold">Scan OUT</span>
           </button>
 
-          {/* Tab 4: Profile */}
+          {/* Tab 3: Pivot */}
           <button
             type="button"
-            onClick={() => setActiveTab(4)}
-            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 4
+            onClick={() => setActiveTab('pivot')}
+            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 'pivot'
               ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
               : 'text-[#475569] hover:bg-[#F8FAFC]'
               }`}
           >
             <span
               className="material-symbols-outlined text-[20px]"
-              style={{ fontVariationSettings: activeTab === 4 ? "'FILL' 1" : "'FILL' 0" }}
+              style={{ fontVariationSettings: activeTab === 'pivot' ? "'FILL' 1" : "'FILL' 0" }}
+            >
+              pivot_table_chart
+            </span>
+            <span className="text-[11px] font-semibold">Pivot</span>
+          </button>
+
+          {/* Tab 4: Profile */}
+          <button
+            type="button"
+            onClick={() => setActiveTab('profile')}
+            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 'profile'
+              ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
+              : 'text-[#475569] hover:bg-[#F8FAFC]'
+              }`}
+          >
+            <span
+              className="material-symbols-outlined text-[20px]"
+              style={{ fontVariationSettings: activeTab === 'profile' ? "'FILL' 1" : "'FILL' 0" }}
             >
               person
             </span>
