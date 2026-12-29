@@ -37,6 +37,8 @@ export function AdminPage() {
   const [locators, setLocators] = useState<LocatorSummary[]>([])
   const [monitoringEvents, setMonitoringEvents] = useState<MonitoringEventRow[]>([])
   const [loadingMonitoring, setLoadingMonitoring] = useState(true)
+  const [hasLoadedMonitoring, setHasLoadedMonitoring] = useState(false)
+  const [hoveredEventType, setHoveredEventType] = useState<EventType | null>(null)
   const [isExporting, setIsExporting] = useState(false)
   const [lastSyncTime, setLastSyncTime] = useState<string>('')
   const [rangeFrom, setRangeFrom] = useState(defaultFrom)
@@ -96,19 +98,23 @@ export function AdminPage() {
     }
   }, [])
 
-  const loadMonitoring = useCallback(async () => {
-    setLoadingMonitoring(true)
+  const loadMonitoring = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = Boolean(options?.silent)
+    if (!silent) setLoadingMonitoring(true)
     try {
       const rows = await getMonitoringEvents({ from: rangeFrom, to: rangeTo })
       setMonitoringEvents(rows)
     } catch (err: unknown) {
       console.error('Failed to load monitoring data:', err)
-      showToast(
-        'Failed to Load Monitoring',
-        err instanceof Error ? err.message : 'Database connection error.'
-      )
+      if (!silent) {
+        showToast(
+          'Failed to Load Monitoring',
+          err instanceof Error ? err.message : 'Database connection error.'
+        )
+      }
     } finally {
-      setLoadingMonitoring(false)
+      setHasLoadedMonitoring(true)
+      if (!silent) setLoadingMonitoring(false)
     }
   }, [rangeFrom, rangeTo, showToast])
 
@@ -120,7 +126,7 @@ export function AdminPage() {
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState !== 'visible') return
-      void loadMonitoring()
+      void loadMonitoring({ silent: true })
       void refreshSummaries()
     }
 
@@ -156,15 +162,20 @@ export function AdminPage() {
     return monitoringEvents.filter((row) => row.shift === shift)
   }, [monitoringEvents, shiftFilter])
 
-  const donutData = useMemo(() => {
+  const donutSeries = useMemo(() => {
     return EVENT_ORDER.map((type) => ({
       name: type,
       value: filteredEvents
         .filter((row) => row.event_type === type)
         .reduce((sum, row) => sum + row.total_qty, 0),
       color: EVENT_COLORS[type],
-    })).filter((entry) => entry.value > 0)
+    }))
   }, [filteredEvents])
+
+  const hasDonutActivity = useMemo(
+    () => donutSeries.some((entry) => entry.value > 0),
+    [donutSeries]
+  )
 
   const trendData = useMemo<
     Array<Record<string, string | number> & { date: string }>
@@ -390,29 +401,55 @@ export function AdminPage() {
               )}
             </div>
 
-            {donutData.length === 0 ? (
-              <div className="flex-1 flex flex-col items-center justify-center py-12 text-center">
+            {loadingMonitoring && !hasLoadedMonitoring ? (
+              <ActivityDonut
+                data={donutSeries}
+                formatNumber={formatNumber}
+                isLoading
+              />
+            ) : !hasDonutActivity && hasLoadedMonitoring && !loadingMonitoring ? (
+              <div className="flex-1 flex flex-col items-center justify-center py-12 text-center animate-fade-in">
                 <span className="material-symbols-outlined text-4xl text-slate-300">donut_large</span>
                 <p className="text-sm font-semibold text-slate-600 mt-2">No activity for this period</p>
                 <p className="text-xs text-slate-400">Adjust the date range or shift filter.</p>
               </div>
             ) : (
-              <ActivityDonut data={donutData} formatNumber={formatNumber} />
+              <ActivityDonut
+                data={donutSeries}
+                formatNumber={formatNumber}
+                isLoading={loadingMonitoring}
+                activeKey={hoveredEventType}
+                onHoverChange={(key) => setHoveredEventType(key as EventType | null)}
+              />
             )}
 
             <div className="grid grid-cols-5 gap-1.5 mt-2">
-              {EVENT_ORDER.map((type) => (
-                <div key={type} className="rounded-lg bg-slate-50 px-1.5 py-2 text-center">
-                  <span
-                    className="mx-auto mb-1 block h-1.5 w-1.5 rounded-full"
-                    style={{ backgroundColor: EVENT_COLORS[type] }}
-                  />
-                  <p className="text-[10px] font-bold text-slate-500">{type}</p>
-                  <p className="font-mono text-xs font-bold text-slate-900">
-                    {formatNumber(monitoringTotals[type])}
-                  </p>
-                </div>
-              ))}
+              {EVENT_ORDER.map((type) => {
+                const isActive = hoveredEventType === type
+                const isDimmed = hoveredEventType !== null && !isActive
+                return (
+                  <button
+                    key={type}
+                    type="button"
+                    onMouseEnter={() => setHoveredEventType(type)}
+                    onMouseLeave={() => setHoveredEventType(null)}
+                    className={`rounded-lg px-1.5 py-2 text-center transition-all duration-200 ${
+                      isActive
+                        ? 'bg-slate-100 ring-1 ring-slate-300 shadow-xs -translate-y-0.5'
+                        : 'bg-slate-50 hover:bg-slate-100'
+                    } ${isDimmed ? 'opacity-55' : 'opacity-100'}`}
+                  >
+                    <span
+                      className="mx-auto mb-1 block h-1.5 w-1.5 rounded-full"
+                      style={{ backgroundColor: EVENT_COLORS[type] }}
+                    />
+                    <p className="text-[10px] font-bold text-slate-500">{type}</p>
+                    <p className="font-mono text-xs font-bold text-slate-900 tabular-nums">
+                      {formatNumber(monitoringTotals[type])}
+                    </p>
+                  </button>
+                )
+              })}
             </div>
           </div>
 
@@ -435,6 +472,7 @@ export function AdminPage() {
               data={trendData}
               series={EVENT_ORDER.map((type) => ({ key: type, color: EVENT_COLORS[type] }))}
               formatNumber={formatNumber}
+              isLoading={loadingMonitoring}
             />
           </div>
         </section>

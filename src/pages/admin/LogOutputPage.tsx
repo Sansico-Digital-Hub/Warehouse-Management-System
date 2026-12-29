@@ -224,10 +224,40 @@ function rangeEnd(isoDate: string): string {
   return new Date(`${isoDate}T23:59:59.999`).toISOString()
 }
 
+function skeletonWidthForCell(column: ColumnKey, rowIndex: number): string {
+  const hash = (rowIndex * 7 + column.length * 3) % 4
+  switch (column) {
+    case 'Qty':
+      return ['44%', '52%', '48%', '56%'][hash]
+    case 'MD':
+      return ['54%', '62%', '50%', '60%'][hash]
+    case 'Status':
+      return ['64%', '72%', '68%', '60%'][hash]
+    case 'Part':
+      return ['64%', '76%', '70%', '62%'][hash]
+    case 'Locator':
+      return ['58%', '70%', '62%', '74%'][hash]
+    case 'Unique':
+      return ['78%', '88%', '82%', '85%'][hash]
+    case 'Time':
+      return ['80%', '86%', '84%', '78%'][hash]
+    case 'Notes':
+      return ['52%', '78%', '64%', '72%'][hash]
+    case 'NIK':
+      return ['60%', '68%', '64%', '72%'][hash]
+    case 'User Name':
+      return ['56%', '72%', '66%', '80%'][hash]
+  }
+}
+
+const SKELETON_ROW_COUNT = 14
+
 export function LogOutputPage() {
   const { user } = useAuth()
   const [rows, setRows] = useState<ExportRow[]>([])
-  const [isLoading, setIsLoading] = useState(true)
+  const [isInitialLoading, setIsInitialLoading] = useState(true)
+  const [isFetching, setIsFetching] = useState(false)
+  const [dataVersion, setDataVersion] = useState(0)
   const [error, setError] = useState<string | null>(null)
   const [globalSearch, setGlobalSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
@@ -259,8 +289,11 @@ export function LogOutputPage() {
   const hasActiveFilter =
     debouncedSearch.trim().length > 0 || Object.keys(filters).length > 0
 
-  const loadData = useCallback(async () => {
-    if (initialLoadRef.current) setIsLoading(true)
+  const loadData = useCallback(async (options?: { silent?: boolean }) => {
+    const silent = Boolean(options?.silent)
+    const isInitial = initialLoadRef.current
+    if (isInitial) setIsInitialLoading(true)
+    else if (!silent) setIsFetching(true)
     setError(null)
     const requestId = ++requestSeqRef.current
     try {
@@ -273,13 +306,17 @@ export function LogOutputPage() {
       })
       if (requestId !== requestSeqRef.current) return
       setRows(data)
+      if (!silent) {
+        setDataVersion((v) => v + 1)
+      }
     } catch (err) {
       if (requestId !== requestSeqRef.current) return
       setError(err instanceof Error ? err.message : 'Failed to load log')
     } finally {
       if (requestId === requestSeqRef.current) {
         initialLoadRef.current = false
-        setIsLoading(false)
+        setIsInitialLoading(false)
+        setIsFetching(false)
       }
     }
   }, [from, to, canSeeUserStatus, debouncedSearch, filters])
@@ -288,11 +325,11 @@ export function LogOutputPage() {
     void loadData()
   }, [loadData])
 
-  // Polling: refresh the log while the tab is visible.
+  // Polling: refresh the log silently while the tab is visible.
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState !== 'visible') return
-      void loadData()
+      void loadData({ silent: true })
     }
 
     const interval = window.setInterval(refresh, 30_000)
@@ -486,6 +523,12 @@ export function LogOutputPage() {
     rowHeight: 32,
     overscan: 12,
   })
+
+  useEffect(() => {
+    if (dataVersion > 1) {
+      virtual.containerRef.current?.scrollTo({ top: 0 })
+    }
+  }, [dataVersion, virtual.containerRef])
   const allPopoverValuesSelected =
     popover !== null &&
     popoverValues.length > 0 &&
@@ -535,14 +578,14 @@ export function LogOutputPage() {
           </button>
           <button
             type="button"
-            onClick={() => void loadData()}
-            disabled={isLoading}
+            onClick={() => void loadData({ silent: false })}
+            disabled={isInitialLoading || isFetching}
             aria-label="Refresh"
             title="Refresh"
             className="flex h-12 w-12 shrink-0 items-center justify-center rounded-md border border-slate-300 bg-white text-slate-600 hover:bg-slate-50 disabled:opacity-50"
           >
             <span
-              className={`material-symbols-outlined text-lg ${isLoading ? 'animate-spin' : ''}`}
+              className={`material-symbols-outlined text-lg ${isInitialLoading || isFetching ? 'animate-spin' : ''}`}
             >
               refresh
             </span>
@@ -651,7 +694,15 @@ export function LogOutputPage() {
           </div>
         </div>
 
-        <div className="flex flex-1 min-h-0 flex-col overflow-hidden rounded-md border border-slate-300 bg-white">
+        <div className="relative flex flex-1 min-h-0 flex-col overflow-hidden rounded-md border border-slate-300 bg-white">
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-x-0 top-0 z-30 h-[2.5px] overflow-hidden bg-blue-100/70 transition-opacity duration-150 ${
+              isFetching ? 'opacity-100' : 'opacity-0'
+            }`}
+          >
+            <div className="progress-bar-indeterminate h-full w-1/3 rounded-full bg-gradient-to-r from-[#1E3A8A] via-[#2563EB] to-[#1E3A8A]" />
+          </div>
           <div
             ref={virtual.containerRef}
             onScroll={virtual.onScroll}
@@ -703,22 +754,30 @@ export function LogOutputPage() {
                   })}
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
-                {isLoading ? (
-                  <tr>
-                    <td
-                      colSpan={orderedVisibleColumns.length}
-                      className="px-4 py-16 text-center text-sm text-slate-500"
-                    >
-                      <div className="flex flex-col items-center gap-2">
-                        <span className="material-symbols-outlined animate-spin text-2xl text-[#1E3A8A]">
-                          progress_activity
-                        </span>
-                        <span className="font-semibold">Loading log...</span>
-                      </div>
-                    </td>
-                  </tr>
-                ) : filteredRows.length === 0 ? (
+              {isInitialLoading ? (
+                <tbody className="divide-y divide-slate-100">
+                  {Array.from({ length: SKELETON_ROW_COUNT }, (_, rowIndex) => (
+                    <tr key={`skeleton-${rowIndex}`} className="h-8 bg-white">
+                      {orderedVisibleColumns.map((column) => (
+                        <td
+                          key={column}
+                          className="border-r border-slate-200 px-2.5 py-1 last:border-r-0"
+                        >
+                          <div
+                            className={`skeleton-shimmer h-3 rounded ${
+                              column === 'Qty' || column === 'MD' || column === 'Status'
+                                ? 'mx-auto'
+                                : ''
+                            }`}
+                            style={{ width: skeletonWidthForCell(column, rowIndex) }}
+                          />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              ) : filteredRows.length === 0 ? (
+                <tbody className="divide-y divide-slate-100 animate-fade-in">
                   <tr>
                     <td
                       colSpan={orderedVisibleColumns.length}
@@ -745,41 +804,46 @@ export function LogOutputPage() {
                       </div>
                     </td>
                   </tr>
-                ) : (
-                  <>
-                    {virtual.padTop > 0 && (
-                      <tr aria-hidden="true" style={{ height: virtual.padTop, borderTopWidth: 0 }}>
-                        <td colSpan={orderedVisibleColumns.length} style={{ padding: 0 }} />
+                </tbody>
+              ) : (
+                <tbody
+                  key={dataVersion}
+                  className={`divide-y divide-slate-100 transition-opacity duration-150 ${
+                    isFetching ? 'opacity-55' : 'opacity-100 animate-log-rows-enter'
+                  }`}
+                >
+                  {virtual.padTop > 0 && (
+                    <tr aria-hidden="true" style={{ height: virtual.padTop, borderTopWidth: 0 }}>
+                      <td colSpan={orderedVisibleColumns.length} style={{ padding: 0 }} />
+                    </tr>
+                  )}
+                  {filteredRows.slice(virtual.start, virtual.end).map((row, offset) => {
+                    const index = virtual.start + offset
+                    const isExpired = row.Status === EXPIRED_LABEL
+                    const isInactive = row.Status === 'Non-Active'
+                    return (
+                      <tr
+                        key={`${row.Unique || row.Part}-${row.Time}-${index}`}
+                        className={`h-8 ${isExpired
+                          ? 'bg-red-50 text-red-900 hover:bg-red-100'
+                          : isInactive
+                            ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            : 'bg-white hover:bg-slate-50'
+                          }`}
+                      >
+                        {orderedVisibleColumns.map((column) =>
+                          renderLogCell(column, row, isExpired, isInactive)
+                        )}
                       </tr>
-                    )}
-                    {filteredRows.slice(virtual.start, virtual.end).map((row, offset) => {
-                      const index = virtual.start + offset
-                      const isExpired = row.Status === EXPIRED_LABEL
-                      const isInactive = row.Status === 'Non-Active'
-                      return (
-                        <tr
-                          key={`${row.Unique || row.Part}-${row.Time}-${index}`}
-                          className={`h-8 ${isExpired
-                            ? 'bg-red-50 text-red-900 hover:bg-red-100'
-                            : isInactive
-                              ? 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                              : 'bg-white hover:bg-slate-50'
-                            }`}
-                        >
-                          {orderedVisibleColumns.map((column) =>
-                            renderLogCell(column, row, isExpired, isInactive)
-                          )}
-                        </tr>
-                      )
-                    })}
-                    {virtual.padBottom > 0 && (
-                      <tr aria-hidden="true" style={{ height: virtual.padBottom, borderTopWidth: 0 }}>
-                        <td colSpan={orderedVisibleColumns.length} style={{ padding: 0 }} />
-                      </tr>
-                    )}
-                  </>
-                )}
-              </tbody>
+                    )
+                  })}
+                  {virtual.padBottom > 0 && (
+                    <tr aria-hidden="true" style={{ height: virtual.padBottom, borderTopWidth: 0 }}>
+                      <td colSpan={orderedVisibleColumns.length} style={{ padding: 0 }} />
+                    </tr>
+                  )}
+                </tbody>
+              )}
             </table>
           </div>
 
@@ -787,6 +851,16 @@ export function LogOutputPage() {
             <div className="flex items-center gap-3">
               <span className="text-xs text-slate-600 tabular-nums">
                 Showing {filteredRows.length} rows{modeLabel}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1 rounded-full bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-[#1E3A8A] transition-opacity duration-150 ${
+                  isFetching ? 'opacity-100' : 'pointer-events-none opacity-0'
+                }`}
+              >
+                <span className="material-symbols-outlined animate-spin text-xs">
+                  progress_activity
+                </span>
+                <span>Updating...</span>
               </span>
             </div>
             <span className="font-mono text-[11px] font-semibold text-[#1E3A8A] tabular-nums">
@@ -805,7 +879,7 @@ export function LogOutputPage() {
             className="fixed inset-0 z-40 cursor-default"
           />
           <div
-            className="fixed z-50 flex w-60 flex-col gap-2 rounded-md border border-slate-300 bg-white p-3 shadow-xl"
+            className="fixed z-50 flex w-60 flex-col gap-2 rounded-md border border-slate-300 bg-white p-3 shadow-xl animate-pop-in"
             style={{ top: columnsMenu.top, left: columnsMenu.left }}
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
@@ -876,7 +950,7 @@ export function LogOutputPage() {
             className="fixed inset-0 z-40 cursor-default"
           />
           <div
-            className="fixed z-50 flex w-64 flex-col gap-2.5 rounded-md border border-slate-300 bg-white p-3 shadow-xl"
+            className="fixed z-50 flex w-64 flex-col gap-2.5 rounded-md border border-slate-300 bg-white p-3 shadow-xl animate-pop-in"
             style={{ top: popover.top, left: popover.left }}
           >
             <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
