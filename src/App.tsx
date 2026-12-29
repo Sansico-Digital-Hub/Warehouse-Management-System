@@ -16,6 +16,7 @@ import { ManageUsersPage } from './pages/admin/ManageUsersPage'
 import { ManageLocatorsPage } from './pages/admin/ManageLocatorsPage'
 import { InventoryPage } from './pages/admin/InventoryPage'
 import { LogOutputPage } from './pages/admin/LogOutputPage'
+import { ValidationPage } from './pages/admin/ValidationPage'
 import { BuatLabelPage } from './pages/admin/BuatLabelPage'
 import { PrintLogPage } from './pages/admin/PrintLogPage'
 import { UpdateDataPage } from './pages/admin/UpdateDataPage'
@@ -134,6 +135,14 @@ export default function App() {
                 }
               />
               <Route path="/admin/log-output" element={<LocalRedirect to="/admin/log" />} />
+              <Route
+                path="/admin/validation"
+                element={
+                  <ProtectedRoute adminOnly>
+                    <ValidationPage />
+                  </ProtectedRoute>
+                }
+              />
               <Route path="/admin/labels" element={<BuatLabelPage />} />
               <Route path="/admin/print-log" element={<PrintLogPage />} />
               <Route path="/admin/buat-label" element={<LocalRedirect to="/admin/labels" />} />

@@ -1102,3 +1102,63 @@ export async function submitOutScanBatch(
   )
   return result?.results ?? []
 }
+
+// ─── Validation (ID Tag / Tally Sheet vs DB logs) ────────────────────────────
+
+export type ValidationShiftNumber = 1 | 2 | 3
+
+export type ValidationEventKind =
+  | 'IN'
+  | 'MOVE'
+  | 'OUT'
+  | 'OUT PREPARE'
+  | 'RE'
+  | 'THROW'
+
+export type ValidationShiftStatus = 'completed' | 'running' | 'upcoming'
+
+export interface ValidationShiftMeta {
+  shift: ValidationShiftNumber
+  startIso: string
+  endIso: string
+  weekEnding: string
+  status: ValidationShiftStatus
+  keptCount: number
+  doubleScanDropped: number
+  movingCount: number
+  reCount: number
+}
+
+export interface ValidationTrxRow {
+  id: string
+  part: string
+  qty: number | null
+  unique: string
+  locator: string
+  sourceLocator: string
+  occurredAt: string
+  occurredMs: number
+  timeText: string
+  shift: ValidationShiftNumber
+  eventKind: ValidationEventKind
+  keterangan: string
+  source: 'log_entry' | 'labels'
+}
+
+export interface ValidationTrxResponse {
+  date: string
+  weekEnding: string
+  requestedShifts: ValidationShiftNumber[]
+  shiftsMeta: ValidationShiftMeta[]
+  rows: ValidationTrxRow[]
+}
+
+export async function getValidationTrx(params: {
+  date: string
+  shifts?: ValidationShiftNumber[]
+}): Promise<ValidationTrxResponse> {
+  return http.get<ValidationTrxResponse>('/api/logs/validation-trx', {
+    date: params.date,
+    shifts: params.shifts && params.shifts.length > 0 ? params.shifts.join(',') : undefined,
+  })
+}

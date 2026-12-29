@@ -11,6 +11,8 @@ function parseCliArgs(argv) {
   let monthsFilter = null
   let activeOnly = false
   let singleFile = null
+  let fromDate = null
+  let toDate = null
   const positional = []
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -32,9 +34,29 @@ function parseCliArgs(argv) {
       singleFile = path.basename(argv[++i])
     } else if (arg.startsWith('--single-file=')) {
       singleFile = path.basename(arg.slice('--single-file='.length))
+    } else if (arg === '--from') {
+      if (i + 1 >= argv.length) throw new Error('--from requires a date (YYYY-MM-DD)')
+      fromDate = argv[++i].trim()
+    } else if (arg.startsWith('--from=')) {
+      fromDate = arg.slice('--from='.length).trim()
+    } else if (arg === '--to') {
+      if (i + 1 >= argv.length) throw new Error('--to requires a date (YYYY-MM-DD)')
+      toDate = argv[++i].trim()
+    } else if (arg.startsWith('--to=')) {
+      toDate = arg.slice('--to='.length).trim()
     } else {
       positional.push(arg)
     }
+  }
+
+  if (fromDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(fromDate)) {
+    throw new Error(`Invalid --from date: "${fromDate}" (expected YYYY-MM-DD)`)
+  }
+  if (toDate !== null && !/^\d{4}-\d{2}-\d{2}$/.test(toDate)) {
+    throw new Error(`Invalid --to date: "${toDate}" (expected YYYY-MM-DD)`)
+  }
+  if (fromDate !== null && toDate !== null && fromDate > toDate) {
+    throw new Error(`Invalid date range: --from (${fromDate}) is after --to (${toDate})`)
   }
 
   let inputPaths
@@ -52,7 +74,7 @@ function parseCliArgs(argv) {
     inputPaths = positional.map((p) => path.resolve(p))
   }
 
-  return { inputPaths, outDir, monthsFilter, activeOnly, singleFile }
+  return { inputPaths, outDir, monthsFilter, activeOnly, singleFile, fromDate, toDate }
 }
 
 function parseMonthsFilter(spec) {
@@ -279,9 +301,17 @@ function buildFinalRow(evs) {
 }
 
 function main() {
-  const { inputPaths, outDir, monthsFilter, activeOnly, singleFile } = parseCliArgs(
-    process.argv.slice(2)
-  )
+  const { inputPaths, outDir, monthsFilter, activeOnly, singleFile, fromDate, toDate } =
+    parseCliArgs(process.argv.slice(2))
+
+  const dateRangeLabel =
+    fromDate && toDate
+      ? `${fromDate}..${toDate}`
+      : fromDate
+        ? `>= ${fromDate}`
+        : toDate
+          ? `<= ${toDate}`
+          : null
 
   for (const p of inputPaths) {
     if (!fs.existsSync(p)) {
@@ -381,6 +411,9 @@ function main() {
   const byBucket = new Map()
   for (const row of finalRows) {
     if (monthsFilter && !monthsFilter.matches(row.monthKey)) continue
+    const rowDate = row.sortTime.slice(0, 10)
+    if (fromDate && rowDate < fromDate) continue
+    if (toDate && rowDate > toDate) continue
     if (activeOnly && row.eventKind !== 'IN' && row.eventKind !== 'MOVE') continue
     const key = singleFile ?? row.monthKey
     let bucket = byBucket.get(key)
@@ -437,6 +470,9 @@ function main() {
     lines.push(`-- ${outFileName}`)
     lines.push(`-- Source XML : ${sourceLabel}`)
     lines.push(`-- Month      : ${rangeLabel}`)
+    if (dateRangeLabel) {
+      lines.push(`-- Date range : ${dateRangeLabel}`)
+    }
     if (activeOnly) {
       lines.push('-- Active only: YES (only IN & MOVE in_storage rows; OUT/THROW excluded)')
     }
@@ -774,6 +810,7 @@ function main() {
   console.log(`Blank parts recovered from earlier events: ${recoveredBlankParts}`)
   console.log(`Blank parts defaulted to '-': ${fallbackBlankParts}`)
   if (monthsFilter) console.log(`Output month filter: ${monthsFilter.label}`)
+  if (dateRangeLabel) console.log(`Output date filter: ${dateRangeLabel}`)
   if (activeOnly) console.log('Active only filter: YES (IN & MOVE only)')
   if (singleFile) console.log(`Single output file: ${singleFile}`)
   console.log('Generated files:')

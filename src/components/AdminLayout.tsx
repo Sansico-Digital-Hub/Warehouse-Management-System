@@ -41,6 +41,15 @@ const ADMIN_NAV_ITEMS: AdminNavItem[] = [
     hoverClass: 'hover:bg-indigo-50 hover:text-indigo-800',
   },
   {
+    to: '/admin/validation',
+    label: 'Validation',
+    icon: 'fact_check',
+    end: false,
+    iconClass: 'text-emerald-600',
+    activeClass: 'bg-emerald-100 text-emerald-800',
+    hoverClass: 'hover:bg-emerald-50 hover:text-emerald-800',
+  },
+  {
     to: '/admin/labels',
     label: 'Create Labels',
     icon: 'qr_code_2',
@@ -105,6 +114,15 @@ const SUPER_ADMIN_NAV_ITEMS: AdminNavItem[] = [
     iconClass: 'text-indigo-600',
     activeClass: 'bg-indigo-100 text-indigo-800',
     hoverClass: 'hover:bg-indigo-50 hover:text-indigo-800',
+  },
+  {
+    to: '/admin/validation',
+    label: 'Validation',
+    icon: 'fact_check',
+    end: false,
+    iconClass: 'text-emerald-600',
+    activeClass: 'bg-emerald-100 text-emerald-800',
+    hoverClass: 'hover:bg-emerald-50 hover:text-emerald-800',
   },
   {
     to: '/admin/labels',

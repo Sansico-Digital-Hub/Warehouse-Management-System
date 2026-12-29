@@ -637,4 +637,33 @@ describe('API route integration & role matrix', () => {
       expect(rpcRes.statusCode).toBe(404)
     }
   })
+
+  it('restricts GET /api/logs/validation-trx to admin and super-admin', async () => {
+    for (const role of ['staff', 'user-desktop', 'admin-pc']) {
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/logs/validation-trx?date=2026-12-23&shifts=1,3',
+        headers: { cookie: await cookieFor(role) },
+      })
+      expect(res.statusCode).toBe(403)
+    }
+
+    for (const role of ['admin', 'super-admin']) {
+      mockQuery
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+        .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+
+      const res = await app.inject({
+        method: 'GET',
+        url: '/api/logs/validation-trx?date=2026-12-23&shifts=1,3',
+        headers: { cookie: await cookieFor(role) },
+      })
+      expect(res.statusCode).toBe(200)
+      const body = res.json()
+      expect(body.date).toBe('2026-12-23')
+      expect(body.requestedShifts).toEqual([1, 3])
+      expect(body.shiftsMeta).toHaveLength(3)
+      expect(body.rows).toEqual([])
+    }
+  })
 })
