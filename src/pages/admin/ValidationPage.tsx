@@ -35,7 +35,9 @@ import {
   runValidationIn,
   runValidationOut,
   shiftDateMinusOne,
+  type InExtraRow,
   type InListItem,
+  type InTabInRow,
   type OutComparisonRow,
   type OutTrxStatus,
   type ParsedTagWorkbook,
@@ -43,9 +45,9 @@ import {
 } from '../../lib/validationEngine'
 
 type Mode = 'in' | 'out'
-type InTab = 'all' | 'ok' | 'miss' | 'md'
+type InTab = 'all' | 'ok' | 'miss' | 'extra' | 'tin'
 type OutTab = 'all' | 'out' | 'belum' | 'extra' | 'tin' | 'shift_out'
-type PopoverCol = 'part' | 'md' | 'loc' | 'status'
+type PopoverCol = 'part' | 'loc' | 'status'
 
 interface FilterPopoverState {
   col: PopoverCol
@@ -148,7 +150,6 @@ export function ValidationPage() {
   const [inShiftFilter, setInShiftFilter] = useState<'all' | ValidationShiftNumber>('all')
   const [inSearch, setInSearch] = useState('')
   const [inFilterItem, setInFilterItem] = useState('')
-  const [inFilterMd, setInFilterMd] = useState('')
   const [inFilterLoc, setInFilterLoc] = useState('')
   const [uOpen, setUOpen] = useState(false)
   const [kOpen, setKOpen] = useState(false)
@@ -365,7 +366,6 @@ export function ValidationPage() {
       setTagAutoMsg('')
       setInSearch('')
       setInFilterItem('')
-      setInFilterMd('')
       setInFilterLoc('')
       setInShiftFilter('all')
     } else {
@@ -429,20 +429,18 @@ export function ValidationPage() {
 
   const dbTotals = useMemo(() => {
     let kept = 0
-    let dropped = 0
     let moving = 0
     let re = 0
     const running: Array<{ shift: ValidationShiftNumber; end: string }> = []
     for (const m of selectedShiftMetas) {
       kept += m.keptCount
-      dropped += m.doubleScanDropped
       moving += m.movingCount
       re += m.reCount
       if (m.status === 'running') {
         running.push({ shift: m.shift, end: formatWibHourMinute(m.endIso) })
       }
     }
-    return { kept, dropped, moving, re, running }
+    return { kept, moving, re, running }
   }, [selectedShiftMetas])
 
   const infoMessages = useMemo(() => {
@@ -450,11 +448,6 @@ export function ValidationPage() {
     for (const r of dbTotals.running) {
       msgs.push(
         `Shift ${r.shift} masih berlangsung (selesai pukul ${r.end} WIB). Data ditampilkan secara live.`
-      )
-    }
-    if (dbTotals.dropped > 0) {
-      msgs.push(
-        `${formatNumberId(dbTotals.dropped)} double scan (< 15 detik, Unique + Locator sama) dibuang otomatis sesuai aturan Makro.`
       )
     }
     if (mode === 'in' && inResult) {
@@ -467,18 +460,21 @@ export function ValidationPage() {
 
   // ─── IN Derived Display Data ───────────────────────────────────────────────
   const inStats = useMemo(() => {
-    if (!inResult) return { tag: 0, masuk: 0, miss: 0, scans: 0, unique: 0, mc: 0, md: 0 }
+    if (!inResult) {
+      return { tag: 0, masuk: 0, miss: 0, scans: 0, unique: 0, mc: 0, extra: 0, tin: 0 }
+    }
     const sh = inResult.shifts.filter((s) => inShiftFilter === 'all' || s === inShiftFilter)
-    const sum = (k: 'tag' | 'ok' | 'bqr' | 'miss' | 'scans' | 'unique' | 'mc') =>
+    const sum = (k: 'tag' | 'ok' | 'miss' | 'scans' | 'unique' | 'mc' | 'extra' | 'tin') =>
       sh.reduce((a, s) => a + (inResult.per[s]?.[k] ?? 0), 0)
     return {
       tag: sum('tag'),
-      masuk: sum('ok') + sum('bqr'),
+      masuk: sum('ok'),
       miss: sum('miss'),
       scans: sum('scans'),
       unique: sum('unique'),
       mc: sum('mc'),
-      md: inResult.md.filter((x) => inShiftFilter === 'all' || x.shift === inShiftFilter).length,
+      extra: sum('extra'),
+      tin: sum('tin'),
     }
   }, [inResult, inShiftFilter])
 
@@ -486,41 +482,52 @@ export function ValidationPage() {
     if (!inResult) return []
     const byShift = <T extends { shift: ValidationShiftNumber }>(arr: T[]) =>
       inShiftFilter === 'all' ? arr : arr.filter((x) => x.shift === inShiftFilter)
-    if (inTab === 'md') return byShift(inResult.md).slice().sort((a, b) => a.t - b.t)
+    if (inTab === 'extra') return byShift(inResult.extra)
+    if (inTab === 'tin') return byShift(inResult.tabin)
     const all = byShift(inResult.list)
-    if (inTab === 'ok') return all.filter((x) => x.status !== 'miss')
+    if (inTab === 'ok') return all.filter((x) => x.status === 'ok')
     if (inTab === 'miss') return all.filter((x) => x.status === 'miss')
     return all
   }, [inResult, inShiftFilter, inTab])
 
   const inFilteredRows = useMemo(() => {
     const q = inSearch.trim().toLowerCase()
-    if (inTab === 'md') {
-      return (inBaseRows as typeof inBaseRows & Array<{ part: string; md: string; qty: number | null; unique: string; loc: string; timeText: string }>).filter(
-        (r) => {
-          if (inFilterItem && r.part !== inFilterItem) return false
-          if (inFilterMd && r.md !== inFilterMd) return false
-          if (inFilterLoc && r.loc !== inFilterLoc) return false
-          if (q) {
-            const hay = `${r.part} ${r.md} ${r.qty ?? ''} ${r.unique} ${r.loc} ${r.timeText}`.toLowerCase()
-            if (!hay.includes(q)) return false
-          }
-          return true
+    if (inTab === 'extra') {
+      return (inBaseRows as InExtraRow[]).filter((x) => {
+        if (inFilterItem && x.part !== inFilterItem) return false
+        if (inFilterLoc && !x.scans.some((u) => u.loc === inFilterLoc)) return false
+        if (q) {
+          const hay = `${x.part} ${x.totalScanQty} ${x.leftQty} ${x.k} ${x.scans
+            .map((u) => `${u.unique} ${u.loc}`)
+            .join(' ')}`.toLowerCase()
+          if (!hay.includes(q)) return false
         }
-      )
+        return true
+      })
+    }
+    if (inTab === 'tin') {
+      return (inBaseRows as InTabInRow[]).filter((x) => {
+        if (inFilterItem && x.item !== inFilterItem) return false
+        if (inFilterLoc && !x.scans.some((u) => u.loc === inFilterLoc)) return false
+        if (q) {
+          const hay = `${x.item} ${x.qty ?? ''} ${x.scanQty} ${x.ket} ${x.k}`.toLowerCase()
+          if (!hay.includes(q)) return false
+        }
+        return true
+      })
     }
     return (inBaseRows as InListItem[]).filter((x) => {
       if (inFilterItem && x.item !== inFilterItem) return false
       if (inFilterLoc && !x.us.some((u) => u.loc === inFilterLoc)) return false
       if (q) {
-        const hay = `${x.item} ${x.qty ?? ''} ${x.ket} ${x.us.map((u) => `${u.unique} ${u.loc}`).join(' ')} ${
-          x.status === 'miss' ? 'belum masuk' : 'ok'
-        }`.toLowerCase()
+        const hay = `${x.item} ${x.qty ?? ''} ${x.take} ${x.short} ${x.ket} ${x.k} ${x.us
+          .map((u) => `${u.unique} ${u.loc}`)
+          .join(' ')} ${x.status === 'miss' ? 'belum masuk' : 'ok'}`.toLowerCase()
         if (!hay.includes(q)) return false
       }
       return true
     })
-  }, [inBaseRows, inTab, inFilterItem, inFilterMd, inFilterLoc, inSearch])
+  }, [inBaseRows, inTab, inFilterItem, inFilterLoc, inSearch])
 
   // ─── OUT Derived Display Data ──────────────────────────────────────────────
   const outStats = useMemo(() => {
@@ -590,20 +597,44 @@ export function ValidationPage() {
     let current = ''
 
     if (mode === 'in') {
-      current =
-        popover.col === 'part' ? inFilterItem : popover.col === 'md' ? inFilterMd : inFilterLoc
-      if (inTab === 'md') {
-        const rows = inBaseRows as Array<{ part: string; md: string; loc: string }>
-        const src = rows.filter((r) => {
-          if (popover.col !== 'part' && inFilterItem && r.part !== inFilterItem) return false
-          if (popover.col !== 'md' && inFilterMd && r.md !== inFilterMd) return false
-          if (popover.col !== 'loc' && inFilterLoc && r.loc !== inFilterLoc) return false
+      current = popover.col === 'part' ? inFilterItem : inFilterLoc
+      if (inTab === 'extra') {
+        const rows = inBaseRows as InExtraRow[]
+        const src = rows.filter((x) => {
+          if (popover.col !== 'part' && inFilterItem && x.part !== inFilterItem) return false
+          if (popover.col !== 'loc' && inFilterLoc && !x.scans.some((u) => u.loc === inFilterLoc)) {
+            return false
+          }
           return true
         })
         total = src.length
-        for (const r of src) {
-          const val = popover.col === 'part' ? r.part : popover.col === 'md' ? r.md : r.loc
-          if (val) counts.set(val, (counts.get(val) ?? 0) + 1)
+        for (const x of src) {
+          const vals =
+            popover.col === 'part'
+              ? [x.part]
+              : [...new Set(x.scans.map((u) => u.loc))]
+          for (const v of vals) {
+            if (v) counts.set(v, (counts.get(v) ?? 0) + 1)
+          }
+        }
+      } else if (inTab === 'tin') {
+        const rows = inBaseRows as InTabInRow[]
+        const src = rows.filter((x) => {
+          if (popover.col !== 'part' && inFilterItem && x.item !== inFilterItem) return false
+          if (popover.col !== 'loc' && inFilterLoc && !x.scans.some((u) => u.loc === inFilterLoc)) {
+            return false
+          }
+          return true
+        })
+        total = src.length
+        for (const x of src) {
+          const vals =
+            popover.col === 'part'
+              ? [x.item]
+              : [...new Set(x.scans.map((u) => u.loc))]
+          for (const v of vals) {
+            if (v) counts.set(v, (counts.get(v) ?? 0) + 1)
+          }
         }
       } else {
         const rows = inBaseRows as InListItem[]
@@ -664,7 +695,6 @@ export function ValidationPage() {
     inTab,
     inBaseRows,
     inFilterItem,
-    inFilterMd,
     inFilterLoc,
     outResult,
     outTab,
@@ -676,7 +706,6 @@ export function ValidationPage() {
     if (!popover) return
     if (mode === 'in') {
       if (popover.col === 'part') setInFilterItem(val)
-      else if (popover.col === 'md') setInFilterMd(val)
       else setInFilterLoc(val)
     } else {
       if (popover.col === 'status') setOutFilterStatus(val)
@@ -748,17 +777,24 @@ export function ValidationPage() {
       const items = ([1, 2, 3] as ValidationShiftNumber[]).map((s) => {
         const p = inResult.per[s]
         return p
-          ? { s, has: true, total: p.tag, ok: p.ok + p.bqr, miss: p.miss }
+          ? { s, has: true, total: p.tag, ok: p.ok, miss: p.miss }
           : { s, has: false, total: 0, ok: 0, miss: 0 }
       })
       const maxVal = Math.max(1, ...items.map((x) => x.ok + x.miss))
+      const notes: string[] = []
+      if (inStats.extra > 0) {
+        notes.push(`${formatNumberId(inStats.extra)} Part punya sisa scan / tidak di ID Tag`)
+      }
+      if (inStats.tin > 0) {
+        notes.push(`${formatNumberId(inStats.tin)} Part dikecualikan (TAB_IN)`)
+      }
       return {
         items,
         ...niceTop(maxVal),
         okLabel: 'Sudah masuk',
         missLabel: 'Belum masuk',
         pctSuffix: 'masuk',
-        note: '',
+        note: notes.join(' · '),
       }
     }
     if (mode === 'out' && outResult && outResult.shifts.length > 0) {
@@ -810,8 +846,6 @@ export function ValidationPage() {
       mode === 'in'
         ? col === 'part'
           ? Boolean(inFilterItem)
-          : col === 'md'
-          ? Boolean(inFilterMd)
           : Boolean(inFilterLoc)
         : col === 'status'
         ? Boolean(outFilterStatus)
@@ -849,14 +883,11 @@ export function ValidationPage() {
             ? [
                 {
                   key: 'item',
-                  label: inTab === 'md' ? 'PART' : 'ITEM',
+                  label: inTab === 'all' || inTab === 'ok' || inTab === 'miss' ? 'ITEM' : 'PART',
                   value: inFilterItem,
                   onClear: () => setInFilterItem(''),
                 },
               ]
-            : []),
-          ...(inFilterMd
-            ? [{ key: 'md', label: 'NO. MD', value: inFilterMd, onClear: () => setInFilterMd('') }]
             : []),
           ...(inFilterLoc
             ? [
@@ -1270,7 +1301,8 @@ export function ValidationPage() {
                   </h3>
                   <p className="mt-1 max-w-md text-xs text-slate-500">
                     Data log transaksi diambil otomatis dari database berdasarkan tanggal operasional
-                    dan shift (aturan 07:00 WIB & filter double scan &lt; 15 detik dari Makro).
+                    dan shift (aturan 07:00 WIB) dan dicocokkan berdasarkan Part Number (mengabaikan
+                    MD).
                   </p>
                 </div>
               )}
@@ -1527,7 +1559,6 @@ export function ValidationPage() {
                           </span>
                         </div>
                         <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px] text-slate-500">
-                          <span>Double scan dibuang: {formatNumberId(dbTotals.dropped)}</span>
                           <span>Moving: {formatNumberId(dbTotals.moving)}</span>
                           <span>RE (Print): {formatNumberId(dbTotals.re)}</span>
                         </div>
@@ -1624,10 +1655,15 @@ export function ValidationPage() {
                       {mode === 'in' && inResult
                         ? (
                             [
-                              ['all', 'Semua', inResult.list.filter((x) => inShiftFilter === 'all' || x.shift === inShiftFilter).length],
+                              ['all', 'Semua', inStats.tag],
                               ['ok', 'Sudah masuk', inStats.masuk],
                               ['miss', 'Belum masuk', inStats.miss],
-                              ['md', 'ITEM MD', inStats.md],
+                              ['extra', 'Sisa Scan', inStats.extra],
+                              ...(inStats.tin > 0
+                                ? ([['tin', 'Dikecualikan', inStats.tin]] as Array<
+                                    [InTab, string, number]
+                                  >)
+                                : []),
                             ] as Array<[InTab, string, number]>
                           ).map(([k, label, count]) => (
                             <button
@@ -1636,7 +1672,6 @@ export function ValidationPage() {
                               onClick={() => {
                                 setInTab(k)
                                 setInFilterItem('')
-                                setInFilterMd('')
                                 setInFilterLoc('')
                                 setPopover(null)
                               }}
@@ -1728,32 +1763,47 @@ export function ValidationPage() {
                                 Shift
                               </th>
                             )}
-                            {inTab === 'md' ? (
+                            {inTab === 'extra' ? (
                               <>
                                 {renderFilterHeader('Part', 'part')}
-                                {renderFilterHeader('No. MD', 'md')}
                                 <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-bold text-slate-700">
-                                  Qty
+                                  Total Scan
                                 </th>
-                                <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-bold text-slate-700">
-                                  <button
-                                    type="button"
-                                    onClick={() => setUOpen((v) => !v)}
-                                    className="rounded border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-semibold text-slate-700 hover:border-teal-500"
-                                  >
-                                    Unique {uOpen ? '‹' : '›'}
-                                  </button>
+                                <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-bold text-slate-700">
+                                  Sisa Qty
+                                </th>
+                                <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-bold text-slate-700">
+                                  Jumlah Scan
                                 </th>
                                 {renderFilterHeader('Locator', 'loc')}
                                 <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-bold text-slate-700">
-                                  Waktu
+                                  Status
+                                </th>
+                              </>
+                            ) : inTab === 'tin' ? (
+                              <>
+                                {renderFilterHeader('Part', 'part')}
+                                <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-bold text-slate-700">
+                                  QTY Tag
+                                </th>
+                                <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-bold text-slate-700">
+                                  Total Scan
+                                </th>
+                                <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-bold text-slate-700">
+                                  Status
                                 </th>
                               </>
                             ) : (
                               <>
                                 {renderFilterHeader('ITEM', 'part')}
                                 <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-bold text-slate-700">
-                                  QTY
+                                  QTY Tag
+                                </th>
+                                <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-bold text-slate-700">
+                                  Terpenuhi
+                                </th>
+                                <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 text-right font-bold text-slate-700">
+                                  Kurang
                                 </th>
                                 <th className="sticky top-0 z-10 border-b border-slate-200 bg-slate-50 px-3 py-2.5 font-bold text-slate-700">
                                   <button
@@ -1788,47 +1838,72 @@ export function ValidationPage() {
                           {inFilteredRows.length === 0 ? (
                             <tr>
                               <td
-                                colSpan={10}
+                                colSpan={11}
                                 className="px-4 py-10 text-center text-xs font-medium text-slate-400"
                               >
                                 Tidak ada data
                               </td>
                             </tr>
-                          ) : inTab === 'md' ? (
-                            (inFilteredRows as Array<{
-                              shift: ValidationShiftNumber
-                              part: string
-                              md: string
-                              qty: number | null
-                              unique: string
-                              loc: string
-                              timeText: string
-                            }>).map((r, i) => (
-                              <tr key={`${r.unique}-${i}`} className="hover:bg-teal-50/40">
+                          ) : inTab === 'extra' ? (
+                            (inFilteredRows as InExtraRow[]).map((x, i) => {
+                              const locs = [...new Set(x.scans.map((u) => u.loc).filter(Boolean))].join(', ')
+                              return (
+                                <tr key={`${x.shift}-${x.part}-${i}`} className="hover:bg-teal-50/40">
+                                  {inResult.shifts.length > 1 && (
+                                    <td className="px-3 py-2 font-mono text-slate-600">{x.shift}</td>
+                                  )}
+                                  <td className="px-3 py-2 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                                    {x.part}
+                                  </td>
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800">
+                                    {formatNumberId(x.totalScanQty)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-amber-800">
+                                    {formatNumberId(x.leftQty)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-600">
+                                    {formatNumberId(x.scans.length)}
+                                  </td>
+                                  <td className="px-3 py-2 font-mono text-slate-700 whitespace-nowrap">
+                                    {locs}
+                                  </td>
+                                  <td className="px-3 py-2 whitespace-nowrap">
+                                    <span className="inline-flex rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                                      Sisa Scan
+                                    </span>
+                                    <span className="ml-2 text-[11px] text-slate-500">{x.k}</span>
+                                  </td>
+                                </tr>
+                              )
+                            })
+                          ) : inTab === 'tin' ? (
+                            (inFilteredRows as InTabInRow[]).map((x, i) => (
+                              <tr key={`${x.shift}-${x.item}-${i}`} className="hover:bg-teal-50/40">
                                 {inResult.shifts.length > 1 && (
-                                  <td className="px-3 py-2 font-mono text-slate-600">{r.shift}</td>
+                                  <td className="px-3 py-2 font-mono text-slate-600">{x.shift}</td>
                                 )}
-                                <td className="px-3 py-2 font-mono font-semibold text-slate-900">
-                                  {r.part}
+                                <td className="px-3 py-2 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                                  {x.item}
                                 </td>
-                                <td className="px-3 py-2 font-mono text-slate-700">{r.md}</td>
                                 <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800">
-                                  {r.qty == null ? '' : formatNumberId(r.qty)}
+                                  {x.qty == null ? '—' : formatNumberId(x.qty)}
                                 </td>
-                                <td className="px-3 py-2 font-mono text-slate-600">
-                                  {uOpen ? r.unique : ''}
+                                <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800">
+                                  {formatNumberId(x.scanQty)}
                                 </td>
-                                <td className="px-3 py-2 font-mono text-slate-700">{r.loc}</td>
-                                <td className="px-3 py-2 font-mono text-slate-500 whitespace-nowrap">
-                                  {r.timeText}
+                                <td className="px-3 py-2 whitespace-nowrap">
+                                  <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700">
+                                    Dikecualikan (TAB_IN)
+                                  </span>
                                 </td>
                               </tr>
                             ))
                           ) : (
                             (inFilteredRows as InListItem[]).map((x, i) => {
-                              const locs = [...new Set(x.us.map((u) => u.loc))].join(', ')
-                              const uTxt = x.us.length
-                                ? x.us[0].unique + (x.us.length > 1 ? ` +${x.us.length - 1}` : '')
+                              const locs = [...new Set(x.us.map((u) => u.loc).filter(Boolean))].join(', ')
+                              const uNames = x.us.map((u) => u.unique).filter(Boolean)
+                              const uTxt = uNames.length
+                                ? uNames[0] + (uNames.length > 1 ? ` +${uNames.length - 1}` : '')
                                 : ''
                               const tTxt = x.us.length
                                 ? formatWibTime(Math.max(...x.us.map((u) => u.t)))
@@ -1851,6 +1926,12 @@ export function ValidationPage() {
                                   <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800">
                                     {x.qty == null ? '' : formatNumberId(x.qty)}
                                   </td>
+                                  <td className="px-3 py-2 text-right font-mono tabular-nums text-slate-800">
+                                    {formatNumberId(x.take)}
+                                  </td>
+                                  <td className="px-3 py-2 text-right font-mono font-semibold tabular-nums text-red-700">
+                                    {x.short ? formatNumberId(x.short) : ''}
+                                  </td>
                                   <td className="px-3 py-2 text-slate-600 whitespace-nowrap">
                                     {kOpen ? x.ket : ''}
                                   </td>
@@ -1862,6 +1943,11 @@ export function ValidationPage() {
                                     ) : (
                                       <span className="inline-flex rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
                                         OK
+                                      </span>
+                                    )}
+                                    {x.k && (
+                                      <span className="ml-2 text-[11px] text-slate-500">
+                                        {x.k}
                                       </span>
                                     )}
                                   </td>
@@ -2219,12 +2305,10 @@ export function ValidationPage() {
                   <p className="mt-3 text-xs font-medium text-slate-500">
                     {mode === 'in' && inResult
                       ? `${formatNumberId(inStats.scans)} scan · ${formatNumberId(
-                          inStats.unique
-                        )} Unique · ${formatNumberId(
                           inStats.mc
                         )} baris MC disembunyikan · ${formatNumberId(
-                          inStats.md
-                        )} item MD · dicocokkan lewat ITEM + QTY, per shift`
+                          inStats.tin
+                        )} dikecualikan (TAB_IN) · dicocokkan berdasarkan akumulasi Part Number per shift (MD diabaikan)`
                       : mode === 'out' && outResult
                       ? `${formatNumberId(outResult.scans)} baris log · ${formatNumberId(
                           outResult.unique

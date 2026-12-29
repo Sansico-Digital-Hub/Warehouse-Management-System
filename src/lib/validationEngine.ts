@@ -44,14 +44,9 @@ export function normPart(v: unknown): string {
   return String(v == null ? '' : v).trim().toUpperCase()
 }
 
-/** Strips trailing 4-digit MD suffix from transaction part numbers (e.g. "HLW03-JA11 0112" -> "HLW03-JA11"). */
+/** Strips trailing 4-digit MD suffix from part numbers (e.g. "HLW03-JA11 0112" -> "HLW03-JA11"). */
 export function normPartTrx(v: unknown): string {
   return normPart(v).replace(/\s+\d{4}$/, '').trim()
-}
-
-export function extractMdSuffix(v: unknown): string {
-  const m = normPart(v).match(/\s+(\d{4})$/)
-  return m ? m[1] : ''
 }
 
 export function toQty(v: unknown): number | null {
@@ -183,7 +178,7 @@ export function parseTabInWorkbook(buffer: ArrayBuffer): ParsedTabIn {
   }
   const set = new Set<string>()
   for (const p of col) {
-    const v = normPart(p)
+    const v = normPartTrx(p)
     if (v) set.add(v)
   }
   if (!set.size) {
@@ -237,7 +232,7 @@ export function parseTagSheet(
   for (let r = rg.s.r; r <= rg.e.r; r++) {
     const it = val(r, ci)
     if (it == null) continue
-    const item = normPart(it)
+    const item = normPartTrx(it)
     if (!item || item === 'ITEM') continue
     const k = val(r, ck)
     const ket = k == null ? '' : String(k).trim()
@@ -357,7 +352,7 @@ export function parseTallySheet(
     for (let r = rg.s.r; r <= rg.e.r; r++) {
       const raw = val(r, b.pi)
       if (raw == null) continue
-      const part = normPart(raw)
+      const part = normPartTrx(raw)
       if (!part || isHdr(part)) continue
       const qty = toQty(val(r, b.qi))
       if (qty == null) {
@@ -379,20 +374,45 @@ export function parseTallySheet(
 // ─── Mode IN Validation ──────────────────────────────────────────────────────
 
 export interface InMatchedScan {
+  id: string
   unique: string
   part: string
   qty: number | null
   loc: string
   t: number
-  t0: number
-  used: boolean
 }
 
 export interface InListItem extends TagRow {
   shift: ValidationShiftNumber
   us: InMatchedScan[]
+  totalScanQty: number
+  before: number
+  take: number
+  after: number
+  short: number
   sumQ: number
-  status: 'ok' | 'bqr' | 'miss'
+  status: 'ok' | 'miss'
+  k: string
+}
+
+export interface InExtraRow {
+  shift: ValidationShiftNumber
+  part: string
+  totalScanQty: number
+  leftQty: number
+  scans: InMatchedScan[]
+  inTag: boolean
+  k: string
+}
+
+export interface InTabInRow {
+  shift: ValidationShiftNumber
+  item: string
+  qty: number | null
+  ket: string
+  scanQty: number
+  scans: InMatchedScan[]
+  k: string
 }
 
 export interface InSkipRow {
@@ -407,26 +427,15 @@ export interface InSkipRow {
   cats: Array<'move' | 'throw' | 'out' | 're' | 'prepare'>
 }
 
-export interface InMdRow {
-  shift: ValidationShiftNumber
-  part: string
-  md: string
-  qty: number | null
-  unique: string
-  loc: string
-  t: number
-  timeText: string
-}
-
 export interface InPerShiftStat {
   tag: number
   ok: number
-  bqr: number
   miss: number
   scans: number
   unique: number
   mc: number
   tin: number
+  extra: number
 }
 
 export interface ValidationInResult {
@@ -434,31 +443,10 @@ export interface ValidationInResult {
   shifts: ValidationShiftNumber[]
   per: Partial<Record<ValidationShiftNumber, InPerShiftStat>>
   list: InListItem[]
-  extra: Array<InMatchedScan & { shift: ValidationShiftNumber }>
+  extra: InExtraRow[]
   skip: InSkipRow[]
-  tabin: Array<TagRow & { shift: ValidationShiftNumber }>
-  md: InMdRow[]
+  tabin: InTabInRow[]
   msgs: string[]
-}
-
-function pickSum(pool: InMatchedScan[], target: number): InMatchedScan[] | null {
-  const arr = pool.filter((r) => r.qty != null && r.qty > 0 && r.qty <= target)
-  let best: InMatchedScan[] | null = null
-  let iter = 0
-  const dfs = (i: number, sum: number, ch: InMatchedScan[]) => {
-    if (best || iter++ > 30000) return
-    if (sum === target) {
-      best = ch.slice()
-      return
-    }
-    if (sum > target || i >= arr.length) return
-    ch.push(arr[i])
-    dfs(i + 1, sum + (arr[i].qty ?? 0), ch)
-    ch.pop()
-    dfs(i + 1, sum, ch)
-  }
-  dfs(0, 0, [])
-  return best
 }
 
 function getInSkipCats(row: ValidationTrxRow): InSkipRow['cats'] {
@@ -478,99 +466,161 @@ function getInSkipCats(row: ValidationTrxRow): InSkipRow['cats'] {
   return cats
 }
 
+interface InPartPool {
+  part: string
+  totalQty: number
+  leftQty: number
+  scans: InMatchedScan[]
+}
+
 function analyzeInShift(
-  trxRows: Array<{
-    part: string
-    qty: number | null
-    unique: string
-    loc: string
-    t: number
-  }>,
-  tagRows: TagRow[]
+  inRows: InMatchedScan[],
+  tagRows: TagRow[],
+  tabInTagRows: TagRow[],
+  tabInSet: Set<string>,
+  shift: ValidationShiftNumber
 ): {
-  list: Omit<InListItem, 'shift'>[]
-  extra: InMatchedScan[]
+  list: InListItem[]
+  extra: InExtraRow[]
+  tabin: InTabInRow[]
   scans: number
   unique: number
 } {
-  const seen = new Set<string>()
-  const byU = new Map<string, InMatchedScan>()
-  let scans = 0
+  const pools = new Map<string, InPartPool>()
+  const tabInScanMap = new Map<string, { qty: number; scans: InMatchedScan[] }>()
+  const uniqueSet = new Set<string>()
+  let regularScanCount = 0
 
-  for (const r of trxRows) {
-    const k = `${r.unique}\u0001${r.loc}\u0001${r.t}`
-    if (seen.has(k)) continue
-    seen.add(k)
-    scans++
-    const o = byU.get(r.unique)
-    if (!o) {
-      byU.set(r.unique, {
-        unique: r.unique,
-        part: r.part,
-        qty: r.qty,
-        loc: r.loc,
-        t: r.t,
-        t0: r.t,
-        used: false,
-      })
-    } else {
-      o.t0 = Math.min(o.t0, r.t)
-      if (r.t >= o.t) {
-        o.part = r.part
-        o.qty = r.qty
-        o.loc = r.loc
-        o.t = r.t
+  for (const r of inRows) {
+    if (tabInSet.has(r.part)) {
+      let tb = tabInScanMap.get(r.part)
+      if (!tb) {
+        tb = { qty: 0, scans: [] }
+        tabInScanMap.set(r.part, tb)
+      }
+      tb.qty += Math.max(0, r.qty ?? 0)
+      tb.scans.push(r)
+      continue
+    }
+
+    regularScanCount++
+    if (r.unique) uniqueSet.add(r.unique.toUpperCase())
+    let pool = pools.get(r.part)
+    if (!pool) {
+      pool = { part: r.part, totalQty: 0, leftQty: 0, scans: [] }
+      pools.set(r.part, pool)
+    }
+    const q = Math.max(0, r.qty ?? 0)
+    pool.totalQty += q
+    pool.leftQty += q
+    pool.scans.push(r)
+  }
+
+  for (const pool of pools.values()) {
+    pool.scans.sort((a, b) => a.t - b.t)
+  }
+  for (const tb of tabInScanMap.values()) {
+    tb.scans.sort((a, b) => a.t - b.t)
+  }
+
+  const tagParts = new Set(tagRows.map((t) => t.item))
+  const list: InListItem[] = tagRows.map((t) => {
+    if (t.qty == null) {
+      return {
+        ...t,
+        shift,
+        us: [],
+        totalScanQty: 0,
+        before: 0,
+        take: 0,
+        after: 0,
+        short: 0,
+        sumQ: 0,
+        status: 'miss',
+        k: 'QTY di ID Tag kosong',
       }
     }
-  }
 
-  const recs = [...byU.values()].sort((a, b) => a.t0 - b.t0)
-  const queues = new Map<string, InMatchedScan[]>()
-  for (const r of recs) {
-    const k = `${r.part}|${r.qty}`
-    const q = queues.get(k)
-    if (q) q.push(r)
-    else queues.set(k, [r])
-  }
+    const p = pools.get(t.item)
+    const before = p ? p.leftQty : 0
+    const take = Math.min(t.qty, before)
+    const short = t.qty - take
+    if (p) p.leftQty -= take
 
-  const list: Omit<InListItem, 'shift'>[] = tagRows.map((t) => {
-    const qq = t.qty == null ? null : queues.get(`${t.item}|${t.qty}`) ?? null
-    const u = qq && qq.length ? qq.shift() ?? null : null
-    if (u) u.used = true
-    return { ...t, us: u ? [u] : [], sumQ: u?.qty ?? 0, status: u ? 'ok' : 'miss' }
+    const status: 'ok' | 'miss' = short === 0 ? 'ok' : 'miss'
+    const k =
+      short === 0
+        ? p && p.scans.length > 1
+          ? `Gabungan ${p.scans.length} scan`
+          : ''
+        : before === 0 && (!p || p.totalQty === 0)
+        ? 'Belum ada scan IN'
+        : `Kurang ${formatNumberId(short)}`
+
+    return {
+      ...t,
+      shift,
+      us: p ? p.scans : [],
+      totalScanQty: p ? p.totalQty : 0,
+      before,
+      take,
+      after: p ? p.leftQty : 0,
+      short,
+      sumQ: take,
+      status,
+      k,
+    }
   })
 
-  for (const x of list) {
-    if (x.status !== 'miss' || x.qty == null) continue
-    const pool = recs.filter((r) => !r.used && r.part === x.item)
-    if (!pool.length) continue
-    let ch = pickSum(pool, x.qty)
-    if (!ch) {
-      ch = []
-      let acc = 0
-      for (const r of pool) {
-        if (acc >= x.qty) break
-        ch.push(r)
-        acc += r.qty ?? 0
-      }
-    }
-    ch.forEach((r) => {
-      r.used = true
+  const extra: InExtraRow[] = []
+  for (const [part, p] of pools) {
+    if (p.leftQty <= 0) continue
+    const inTag = tagParts.has(part)
+    extra.push({
+      shift,
+      part,
+      totalScanQty: p.totalQty,
+      leftQty: p.leftQty,
+      scans: p.scans,
+      inTag,
+      k: inTag ? 'Sisa scan (ID Tag sudah terpenuhi)' : 'Tidak ada di ID Tag',
     })
-    x.us = ch
-    x.status = 'bqr'
   }
 
-  for (const x of list) {
-    x.sumQ = x.us.reduce((a, r) => a + (r.qty ?? 0), 0)
+  const tabin: InTabInRow[] = []
+  const seenTabInTagParts = new Set<string>()
+  for (const t of tabInTagRows) {
+    seenTabInTagParts.add(t.item)
+    const tb = tabInScanMap.get(t.item)
+    tabin.push({
+      shift,
+      item: t.item,
+      qty: t.qty,
+      ket: t.ket,
+      scanQty: tb?.qty ?? 0,
+      scans: tb?.scans ?? [],
+      k: 'Dikecualikan (TAB_IN)',
+    })
+  }
+  for (const [part, tb] of tabInScanMap) {
+    if (seenTabInTagParts.has(part)) continue
+    tabin.push({
+      shift,
+      item: part,
+      qty: null,
+      ket: '',
+      scanQty: tb.qty,
+      scans: tb.scans,
+      k: 'Dikecualikan (TAB_IN)',
+    })
   }
 
-  const bqrItems = new Set(list.filter((x) => x.status === 'bqr').map((x) => x.item))
   return {
     list,
-    extra: recs.filter((r) => !r.used && !bqrItems.has(r.part)),
-    scans,
-    unique: recs.length,
+    extra,
+    tabin,
+    scans: regularScanCount,
+    unique: uniqueSet.size,
   }
 }
 
@@ -587,48 +637,20 @@ export function runValidationIn(params: {
 
   const per: Partial<Record<ValidationShiftNumber, InPerShiftStat>> = {}
   const list: InListItem[] = []
-  const extra: Array<InMatchedScan & { shift: ValidationShiftNumber }> = []
+  const extra: InExtraRow[] = []
   const skip: InSkipRow[] = []
-  const tabinAll: Array<TagRow & { shift: ValidationShiftNumber }> = []
-  const mdAll: InMdRow[] = []
+  const tabinAll: InTabInRow[] = []
   const msgs: string[] = []
-  const seenMd = new Set<string>()
   let noQty = 0
 
   for (const s of shifts) {
     const tag = parseTagSheet(wb, sheetName, s, tabInSet)
-    tag.tabin.forEach((x) => tabinAll.push({ ...x, shift: s }))
-
-    const inRows: Array<{
-      part: string
-      qty: number | null
-      unique: string
-      loc: string
-      t: number
-    }> = []
+    const inRows: InMatchedScan[] = []
 
     for (const r of trxRows) {
       if (r.shift !== s) continue
       const part = normPartTrx(r.part)
-      const md = extractMdSuffix(r.part)
       const loc = r.locator
-
-      if (md) {
-        const mk = `${r.unique}\u0001${loc}\u0001${r.occurredMs}`
-        if (!seenMd.has(mk)) {
-          seenMd.add(mk)
-          mdAll.push({
-            shift: s,
-            part,
-            md,
-            qty: r.qty,
-            unique: r.unique,
-            loc,
-            t: r.occurredMs,
-            timeText: r.timeText || formatWibTime(r.occurredMs),
-          })
-        }
-      }
 
       const cats = getInSkipCats(r)
       if (cats.length > 0) {
@@ -645,6 +667,7 @@ export function runValidationIn(params: {
         })
       } else {
         inRows.push({
+          id: r.id,
           part,
           qty: r.qty,
           unique: r.unique,
@@ -654,19 +677,20 @@ export function runValidationIn(params: {
       }
     }
 
-    const a = analyzeInShift(inRows, tag.rows)
-    a.list.forEach((x) => list.push({ ...x, shift: s }))
-    a.extra.forEach((x) => extra.push({ ...x, shift: s }))
+    const a = analyzeInShift(inRows, tag.rows, tag.tabin, tabInSet, s)
+    list.push(...a.list)
+    extra.push(...a.extra)
+    tabinAll.push(...a.tabin)
 
     per[s] = {
       tag: a.list.length,
       ok: a.list.filter((x) => x.status === 'ok').length,
-      bqr: a.list.filter((x) => x.status === 'bqr').length,
       miss: a.list.filter((x) => x.status === 'miss').length,
       scans: a.scans,
       unique: a.unique,
       mc: tag.mc,
-      tin: tag.tabin.length,
+      tin: a.tabin.length,
+      extra: a.extra.length,
     }
     noQty += tag.noQty
     if (!tag.rows.length) {
@@ -691,7 +715,6 @@ export function runValidationIn(params: {
     extra,
     skip,
     tabin: tabinAll,
-    md: mdAll,
     msgs,
   }
 }
@@ -700,41 +723,46 @@ export function exportValidationInExcel(result: ValidationInResult, dateStr: str
   const wb = XLSX.utils.book_new()
   const statusMap: Record<InListItem['status'], string> = {
     ok: 'OK',
-    bqr: 'Beda QR',
     miss: 'Belum masuk',
   }
   const add = (rows: Record<string, unknown>[], name: string) => {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), name)
   }
-  const locsOf = (x: InListItem) => [...new Set(x.us.map((r) => r.loc))].join(', ')
-  const timeOf = (x: InListItem) =>
-    x.us.length ? formatWibTime(Math.max(...x.us.map((r) => r.t))) : ''
+  const locsOf = (scans: InMatchedScan[]) => [...new Set(scans.map((r) => r.loc).filter(Boolean))].join(', ')
+  const uniquesOf = (scans: InMatchedScan[]) => scans.map((r) => r.unique).filter(Boolean).join(', ')
+  const timeOf = (scans: InMatchedScan[]) =>
+    scans.length ? formatWibTime(Math.max(...scans.map((r) => r.t))) : ''
 
-  const hasilRow = (x: InListItem) => ({
-    Shift: x.shift,
-    ITEM: x.item,
-    QTY: x.qty ?? '',
-    KET: x.ket,
-    Status: statusMap[x.status],
-    QR: x.us.length || '',
-    'Qty scan': x.us.length ? x.sumQ : '',
-    Unique: x.us.map((r) => r.unique).join(', '),
-    Locator: locsOf(x),
-    Waktu: timeOf(x),
-  })
-
-  add(result.list.map(hasilRow), 'Hasil')
-  add(result.list.filter((x) => x.status === 'bqr').map(hasilRow), 'Beda QR')
+  add(
+    result.list.map((x) => ({
+      Shift: x.shift,
+      ITEM: x.item,
+      'QTY Tag': x.qty ?? '',
+      Terpenuhi: x.take,
+      Kurang: x.short || '',
+      KET: x.ket,
+      Status: statusMap[x.status],
+      Keterangan: x.k,
+      'Total Scan Part': x.totalScanQty,
+      'Jumlah Scan': x.us.length || '',
+      Unique: uniquesOf(x.us),
+      Locator: locsOf(x.us),
+      Waktu: timeOf(x.us),
+    })),
+    'Hasil'
+  )
   add(
     result.extra.map((x) => ({
       Shift: x.shift,
-      Unique: x.unique,
       Part: x.part,
-      Qty: x.qty ?? '',
-      Locator: x.loc,
-      Waktu: formatWibTime(x.t),
+      'Total Scan': x.totalScanQty,
+      'Sisa Qty': x.leftQty,
+      'Jumlah Scan': x.scans.length,
+      Unique: uniquesOf(x.scans),
+      Locator: locsOf(x.scans),
+      Keterangan: x.k,
     })),
-    'Tidak di ID Tag'
+    'Sisa Scan'
   )
   add(
     result.skip.map((x) => ({
@@ -752,23 +780,13 @@ export function exportValidationInExcel(result: ValidationInResult, dateStr: str
   add(
     result.tabin.map((x) => ({
       Shift: x.shift,
-      ITEM: x.item,
-      QTY: x.qty ?? '',
+      Part: x.item,
+      'QTY Tag': x.qty ?? '',
+      'Total Scan': x.scanQty,
       KET: x.ket,
+      Keterangan: x.k,
     })),
     'TAB_IN'
-  )
-  add(
-    result.md.map((x) => ({
-      Shift: x.shift,
-      Part: x.part,
-      'No. MD': x.md,
-      Qty: x.qty ?? '',
-      Unique: x.unique,
-      Locator: x.loc,
-      Waktu: x.timeText || formatWibTime(x.t),
-    })),
-    'ITEM MD'
   )
 
   XLSX.writeFile(wb, `Cek_IN_${result.sheet}_${dateStr}.xlsx`)
@@ -1136,16 +1154,16 @@ export function runValidationOut(params: {
     if (status) classifiedRows.push(toOutScanRow(r, status))
   }
 
-  // Deduplicate RE rows by shift + uppercase unique_code (never double-count print logs).
+  // Deduplicate RE rows by shift + unique_code (or id when unique_code is blank) so print logs aren't double-counted.
   const relabelByShift = new Map<1 | 3, Map<string, { part: string; qty: number; rows: OutScanRow[] }>>()
   const reSeen = new Set<string>()
   const reFinals: OutScanRow[] = []
 
-  // Deduplicate non-RE OUT/OUT PREPARE/THROW rows globally by unique_code (latest time wins).
-  const outByUnique = new Map<string, OutScanRow>()
+  // Keep every non-RE OUT/OUT PREPARE/THROW row (app already prevents duplicate scans).
+  const outOnlyFinals: OutScanRow[] = []
   for (const r of classifiedRows) {
     if (isRelabelRow(r)) {
-      const rk = `${r.shift}|${r.unique.toUpperCase()}`
+      const rk = `${r.shift}|${r.unique ? r.unique.toUpperCase() : `id:${r.id}`}`
       if (reSeen.has(rk)) continue
       reSeen.add(rk)
       reFinals.push(r)
@@ -1164,14 +1182,9 @@ export function runValidationOut(params: {
       continue
     }
 
-    const uqKey = r.unique.toUpperCase()
-    const prev = outByUnique.get(uqKey)
-    if (!prev || r.t >= prev.t) {
-      outByUnique.set(uqKey, { ...r })
-    }
+    outOnlyFinals.push({ ...r })
   }
 
-  const outOnlyFinals = [...outByUnique.values()]
   const outRowsCombined = [...outOnlyFinals, ...reFinals].sort(
     (a, b) => a.shift - b.shift || a.t - b.t
   )

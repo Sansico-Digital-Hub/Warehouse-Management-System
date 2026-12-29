@@ -250,7 +250,6 @@ export function buildValidationTrxResponse(
     if (loc) lastLoc.set(uqKey, loc)
   }
 
-  const lastT = new Map<string, number>()
   const scanRows: ValidationTrxRow[] = []
   const reCandidates: ValidationTrxRow[] = []
 
@@ -260,8 +259,10 @@ export function buildValidationTrxResponse(
 
   for (const entry of sortedLogs) {
     const payload = entry.payload ?? {}
+    const part = String(payload.part ?? '').trim().toUpperCase()
+    if (!part) continue
+
     const unique = String(payload.unique_code ?? '').trim()
-    if (!unique) continue
 
     const ms = toMs(entry.occurred_at)
     if (!Number.isFinite(ms)) continue
@@ -269,7 +270,6 @@ export function buildValidationTrxResponse(
     const shift = getShiftFromMs(ms, startMs)
     if (!shift) continue
 
-    const part = String(payload.part ?? '').trim().toUpperCase()
     const qty = toQty(payload.qty)
     const ev = String(entry.event_type ?? '').trim().toUpperCase()
     const rawLoc = String(payload.locator ?? '').trim()
@@ -328,32 +328,28 @@ export function buildValidationTrxResponse(
       continue
     }
 
-    const uqKey = unique.toUpperCase()
-    const dupKey = `${uqKey}|${locator.toUpperCase()}`
-    const prevMs = lastT.get(dupKey)
-    if (prevMs !== undefined && ms - prevMs < DUP_DETIK_MS) {
-      meta.doubleScanDropped++
-      continue
-    }
-    lastT.set(dupKey, ms)
-
-    if (eventKind === 'IN') {
-      const prevLoc = lastLoc.get(uqKey)
-      if (
-        prevLoc &&
-        prevLoc.toUpperCase() !== locator.toUpperCase() &&
-        prevLoc.toUpperCase() !== 'OUT'
-      ) {
-        eventKind = 'MOVE'
-        keterangan = `MOVE dari ${prevLoc} ke ${locator}`
+    if (unique) {
+      const uqKey = unique.toUpperCase()
+      if (eventKind === 'IN') {
+        const prevLoc = lastLoc.get(uqKey)
+        if (
+          prevLoc &&
+          prevLoc.toUpperCase() !== locator.toUpperCase() &&
+          prevLoc.toUpperCase() !== 'OUT'
+        ) {
+          eventKind = 'MOVE'
+          keterangan = `MOVE dari ${prevLoc} ke ${locator}`
+          meta.movingCount++
+        }
+      } else if (eventKind === 'MOVE') {
         meta.movingCount++
+      }
+
+      if (locator) {
+        lastLoc.set(uqKey, locator)
       }
     } else if (eventKind === 'MOVE') {
       meta.movingCount++
-    }
-
-    if (locator) {
-      lastLoc.set(uqKey, locator)
     }
 
     meta.keptCount++
@@ -414,7 +410,9 @@ export function buildValidationTrxResponse(
   }
 
   for (const candidate of reCandidates) {
-    const uqKey = candidate.unique.toUpperCase()
+    const uqKey = candidate.unique
+      ? candidate.unique.toUpperCase()
+      : `id:${candidate.id}`
     if (reByUnique.has(uqKey)) continue
     reByUnique.set(uqKey, candidate)
   }

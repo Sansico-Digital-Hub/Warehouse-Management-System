@@ -131,44 +131,55 @@ describe('validationEngine helpers', () => {
 })
 
 describe('runValidationIn', () => {
-  it('matches exact FIFO, Beda QR subset-sum, tracks MD suffix, and skips MOVE/OUT/RE', () => {
+  it('aggregates multiple scans by Part Number (ignoring MD and blank unique), tracks shortfall/excess, and excludes TAB_IN', () => {
     const wb = XLSX.utils.book_new()
     XLSX.utils.book_append_sheet(
       wb,
       XLSX.utils.aoa_to_sheet([
         ['ITEM', 'QTY', 'KET'],
-        ['PART-A', 100, ''],
-        ['PART-B', 100, ''],
-        ['PART-MISS', 50, ''],
-        ['HLW03-JA11', 200, ''],
+        ['PART-A', 500, ''],
+        ['PART-B', 500, ''],
+        ['PART-TIN', 200, ''],
       ]),
       '2312'
     )
 
     const trxRows: ValidationTrxRow[] = [
-      makeTrxRow({ id: '1', part: 'PART-A', qty: 100, unique: 'UA1' }),
-      makeTrxRow({ id: '2', part: 'PART-B', qty: 40, unique: 'UB1' }),
-      makeTrxRow({ id: '3', part: 'PART-B', qty: 60, unique: 'UB2' }),
-      makeTrxRow({ id: '4', part: 'HLW03-JA11 1226', qty: 200, unique: 'UMD1' }),
+      // 5 x 100 = 500 for PART-A (including MD suffix & blank unique) -> fulfills ID Tag 500 as ok
+      makeTrxRow({ id: 'a1', part: 'PART-A', qty: 100, unique: 'UA1' }),
+      makeTrxRow({ id: 'a2', part: 'PART-A 1226', qty: 100, unique: 'UA2' }),
+      makeTrxRow({ id: 'a3', part: 'PART-A', qty: 100, unique: '' }),
+      makeTrxRow({ id: 'a4', part: 'PART-A', qty: 100, unique: 'UA4' }),
+      makeTrxRow({ id: 'a5', part: 'PART-A', qty: 100, unique: 'UA5' }),
+      // 3 x 100 = 300 for PART-B against ID Tag 500 -> miss with take=300, short=200
+      makeTrxRow({ id: 'b1', part: 'PART-B', qty: 100, unique: 'UB1' }),
+      makeTrxRow({ id: 'b2', part: 'PART-B', qty: 100, unique: 'UB2' }),
+      makeTrxRow({ id: 'b3', part: 'PART-B', qty: 100, unique: 'UB3' }),
+      // Extra scan not in ID Tag -> extra
+      makeTrxRow({ id: 'e1', part: 'PART-EXTRA', qty: 150, unique: 'UE1' }),
+      // TAB_IN scan (exception) -> ONLY in tabin, never in list or extra
+      makeTrxRow({ id: 't1', part: 'PART-TIN', qty: 250, unique: 'UT1' }),
+      makeTrxRow({ id: 't2', part: 'PART-TIN-ONLY', qty: 75, unique: 'UT2' }),
+      // MOVE / OUT / RE -> skipped
       makeTrxRow({
-        id: '5',
-        part: 'PART-MISS',
+        id: 'm1',
+        part: 'PART-B',
         qty: 50,
         unique: 'UM1',
         eventKind: 'MOVE',
         keterangan: 'MOVE dari A1 ke B1',
       }),
       makeTrxRow({
-        id: '6',
-        part: 'PART-MISS',
+        id: 'o1',
+        part: 'PART-B',
         qty: 50,
         unique: 'UO1',
         eventKind: 'OUT',
         locator: 'OUT',
       }),
       makeTrxRow({
-        id: '7',
-        part: 'PART-MISS',
+        id: 'r1',
+        part: 'PART-B',
         qty: 50,
         unique: 'UR1',
         eventKind: 'RE',
@@ -181,19 +192,51 @@ describe('runValidationIn', () => {
       sheetName: '2312',
       shifts: [1],
       trxRows,
+      tabInSet: new Set(['PART-TIN', 'PART-TIN-ONLY']),
+    })
+
+    expect(res.list.map((r) => [r.item, r.take, r.short, r.status])).toEqual([
+      ['PART-A', 500, 0, 'ok'],
+      ['PART-B', 300, 200, 'miss'],
+    ])
+    expect(res.list[0].k).toBe('Gabungan 5 scan')
+    expect(res.list[1].k).toBe('Kurang 200')
+    expect(res.extra.map((r) => [r.part, r.leftQty])).toEqual([['PART-EXTRA', 150]])
+    expect(res.tabin.map((r) => [r.item, r.qty, r.scanQty])).toEqual([
+      ['PART-TIN', 200, 250],
+      ['PART-TIN-ONLY', null, 75],
+    ])
+    expect(res.skip).toHaveLength(3)
+  })
+
+  it('places excess scanned qty for a fulfilled ID Tag part into extra', () => {
+    const wb = XLSX.utils.book_new()
+    XLSX.utils.book_append_sheet(
+      wb,
+      XLSX.utils.aoa_to_sheet([
+        ['ITEM', 'QTY', 'KET'],
+        ['PART-A', 300, ''],
+      ]),
+      '2312'
+    )
+
+    const res = runValidationIn({
+      wb,
+      sheetName: '2312',
+      shifts: [1],
+      trxRows: [
+        makeTrxRow({ id: '1', part: 'PART-A', qty: 200, unique: 'U1' }),
+        makeTrxRow({ id: '2', part: 'PART-A', qty: 250, unique: 'U2' }),
+      ],
       tabInSet: new Set(),
     })
 
-    expect(res.list.map((r) => [r.item, r.status])).toEqual([
-      ['PART-A', 'ok'],
-      ['PART-B', 'bqr'],
-      ['PART-MISS', 'miss'],
-      ['HLW03-JA11', 'ok'],
-    ])
-    expect(res.md).toHaveLength(1)
-    expect(res.md[0].part).toBe('HLW03-JA11')
-    expect(res.md[0].md).toBe('1226')
-    expect(res.skip).toHaveLength(3)
+    expect(res.list[0].status).toBe('ok')
+    expect(res.list[0].take).toBe(300)
+    expect(res.extra).toHaveLength(1)
+    expect(res.extra[0].part).toBe('PART-A')
+    expect(res.extra[0].leftQty).toBe(150)
+    expect(res.extra[0].inTag).toBe(true)
   })
 })
 
@@ -272,6 +315,22 @@ describe('runValidationOut', () => {
         locator: 'OUT',
         eventKind: 'OUT',
       }),
+      makeTrxRow({
+        id: 'out-blank-1',
+        part: 'PART-C',
+        qty: 4,
+        unique: '',
+        locator: 'OUT',
+        eventKind: 'OUT',
+      }),
+      makeTrxRow({
+        id: 'out-blank-2',
+        part: 'PART-C',
+        qty: 5,
+        unique: '',
+        locator: 'OUT',
+        eventKind: 'OUT',
+      }),
     ]
 
     const res = runValidationOut({
@@ -290,7 +349,10 @@ describe('runValidationOut', () => {
       ['PART-A', 0, 5, 'belum'],
     ])
     expect(res.tabin.map((x) => x.part)).toEqual(['PART-TIN'])
-    expect(res.extra.map((x) => [x.part, x.net])).toEqual([['PART-B', 6]])
+    expect(res.extra.map((x) => [x.part, x.net])).toEqual([
+      ['PART-B', 6],
+      ['PART-C', 9],
+    ])
     expect(res.prepareQty).toBe(3)
     expect(res.throwQty).toBe(4)
     expect(res.relabelQty).toBe(2)
@@ -298,6 +360,8 @@ describe('runValidationOut', () => {
     // Shift OUT must NOT contain IN rack row
     expect(res.outRows.some((r) => r.unique === 'U-IN-1')).toBe(false)
     expect(res.outRows.map((r) => r.status).sort()).toEqual([
+      'OUT',
+      'OUT',
       'OUT',
       'OUT',
       'OUT PREPARE',

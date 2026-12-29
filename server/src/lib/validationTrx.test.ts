@@ -82,7 +82,7 @@ describe('validationTrx helpers (Makro.bas parity)', () => {
     ])
   })
 
-  it('drops duplicate scans within 15 seconds for same Unique + Locator', () => {
+  it('keeps all scans including < 15s same-key scans and blank unique_code rows', () => {
     const res = buildValidationTrxResponse({
       date: '2026-12-23',
       requestedShifts: [1],
@@ -105,14 +105,20 @@ describe('validationTrx helpers (Makro.bas parity)', () => {
           id: '3',
           event_type: 'IN',
           occurred_at: '2026-12-23T08:00:16+07:00',
-          payload: { part: 'P1', qty: 50, unique_code: 'UQ1', locator: 'A1' },
+          payload: { part: 'P1', qty: 50, unique_code: '', locator: 'A1' },
+        },
+        {
+          id: '4',
+          event_type: 'IN',
+          occurred_at: '2026-12-23T08:00:20+07:00',
+          payload: { part: '  ', qty: 50, unique_code: 'NO-PART', locator: 'A1' },
         },
       ],
     })
 
-    expect(res.rows).toHaveLength(2)
-    expect(res.shiftsMeta[0].doubleScanDropped).toBe(1)
-    expect(res.shiftsMeta[0].keptCount).toBe(2)
+    expect(res.rows).toHaveLength(3)
+    expect(res.shiftsMeta[0].doubleScanDropped).toBe(0)
+    expect(res.shiftsMeta[0].keptCount).toBe(3)
   })
 
   it('detects MOVE from previous locator history and normalizes OUT locator', () => {
