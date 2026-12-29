@@ -638,6 +638,32 @@ describe('API route integration & role matrix', () => {
     }
   })
 
+  it('formats operational_date as YYYY-MM-DD on GET /api/logs/monitoring', async () => {
+    const adminCookie = await cookieFor('admin')
+    const sampleRows = [
+      {
+        operational_date: '2026-12-23',
+        shift: 1,
+        event_type: 'IN',
+        total_qty: '500',
+        total_events: '2',
+      },
+    ]
+    mockQuery.mockResolvedValueOnce({ rows: sampleRows, rowCount: 1 })
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/logs/monitoring?from=2026-12-23&to=2026-12-29',
+      headers: { cookie: adminCookie },
+    })
+
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual(sampleRows)
+    const calledSql = String(mockQuery.mock.calls[0]?.[0] ?? '')
+    expect(calledSql).toContain("to_char(operational_date, 'YYYY-MM-DD') as operational_date")
+    expect(mockQuery).toHaveBeenCalledWith(calledSql, ['2026-12-23', '2026-12-29'])
+  })
+
   it('restricts GET /api/logs/validation-trx to admin and super-admin', async () => {
     for (const role of ['staff', 'user-desktop', 'admin-pc']) {
       const res = await app.inject({

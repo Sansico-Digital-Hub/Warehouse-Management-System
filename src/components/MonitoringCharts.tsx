@@ -416,7 +416,8 @@ export function ActivityTrend({
     const startValues = sameShape
       ? renderedRef.current.values
       : targetMatrix.map((row) => row.map(() => 0))
-    const startMax = sameShape ? renderedRef.current.max : targetMax
+    const wasAllZero = startValues.every((row) => row.every((v) => v <= 0))
+    const startMax = sameShape && !wasAllZero ? renderedRef.current.max : targetMax
 
     let rafId = 0
     const duration = 520

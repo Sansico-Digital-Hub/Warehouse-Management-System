@@ -864,6 +864,19 @@ interface MonitoringEventRaw {
   total_events: number | string | null
 }
 
+function normalizeOperationalDate(value: string): string {
+  const trimmed = value.trim()
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed
+  const parsed = new Date(trimmed)
+  if (!Number.isNaN(parsed.getTime())) {
+    const year = parsed.getFullYear()
+    const month = String(parsed.getMonth() + 1).padStart(2, '0')
+    const day = String(parsed.getDate()).padStart(2, '0')
+    return `${year}-${month}-${day}`
+  }
+  return trimmed.slice(0, 10)
+}
+
 export async function getMonitoringEvents(params: {
   from: string
   to: string
@@ -873,7 +886,7 @@ export async function getMonitoringEvents(params: {
     to: params.to,
   })
   return rows.map((row) => ({
-    operational_date: row.operational_date,
+    operational_date: normalizeOperationalDate(String(row.operational_date ?? '')),
     shift: Number(row.shift),
     event_type: row.event_type,
     total_qty: Number(row.total_qty ?? 0),

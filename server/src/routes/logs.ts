@@ -43,10 +43,15 @@ export async function logRoutes(app: FastifyInstance): Promise<void> {
     const query = monitoringQuery.parse(request.query)
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
-      client.query('select * from public.get_monitoring_events($1, $2)', [
-        query.from,
-        query.to,
-      ])
+      client.query(
+        `select to_char(operational_date, 'YYYY-MM-DD') as operational_date,
+                shift,
+                event_type,
+                total_qty,
+                total_events
+           from public.get_monitoring_events($1, $2)`,
+        [query.from, query.to]
+      )
     )
     return rows
   })
