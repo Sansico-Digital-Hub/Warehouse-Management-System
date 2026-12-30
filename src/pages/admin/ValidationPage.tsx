@@ -14,6 +14,12 @@ import {
   type ValidationTrxResponse,
 } from '../../lib/api'
 import {
+  BARCODE_EXCEL_EXTENSIONS,
+  MAX_VALIDATION_EXCEL_BYTES,
+  WORKBOOK_EXCEL_EXTENSIONS,
+  validateExcelFile,
+} from '../../lib/excelValidation'
+import {
   autoLoadInMasters,
   autoLoadOutMasters,
   resetAutoInputPaths,
@@ -282,6 +288,10 @@ export function ValidationPage() {
   // ─── File Loaders ──────────────────────────────────────────────────────────
   const handleLoadTagFile = useCallback(async (file: File) => {
     try {
+      validateExcelFile(file, {
+        maxBytes: MAX_VALIDATION_EXCEL_BYTES,
+        allowedExtensions: WORKBOOK_EXCEL_EXTENSIONS,
+      })
       const parsed = parseTagWorkbook(await file.arrayBuffer())
       setTagData({ ...parsed, fileName: file.name })
       setErrMsg('')
@@ -294,6 +304,10 @@ export function ValidationPage() {
 
   const handleLoadTallyFile = useCallback(async (file: File) => {
     try {
+      validateExcelFile(file, {
+        maxBytes: MAX_VALIDATION_EXCEL_BYTES,
+        allowedExtensions: WORKBOOK_EXCEL_EXTENSIONS,
+      })
       const parsed = parseTallyWorkbook(await file.arrayBuffer(), file.name)
       setTallyManualSheet('')
       setTallyData({ ...parsed, fileName: file.name })
@@ -308,6 +322,10 @@ export function ValidationPage() {
 
   const handleLoadTabInFile = useCallback(async (file: File) => {
     try {
+      validateExcelFile(file, {
+        maxBytes: MAX_VALIDATION_EXCEL_BYTES,
+        allowedExtensions: BARCODE_EXCEL_EXTENSIONS,
+      })
       const parsed = parseTabInWorkbook(await file.arrayBuffer())
       setTabInState({ name: file.name, set: parsed.set, count: parsed.count, err: '' })
       setErrMsg('')

@@ -12,6 +12,8 @@ import {
   type LocatorSummary,
 } from '../../lib/api'
 import { useAuth } from '../../contexts/AuthContext'
+import { useDesktopOperator } from '../../contexts/DesktopOperatorContext'
+import { DesktopOperatorPopup } from '../../components/DesktopOperatorPopup'
 import { adminHomePath } from '../../lib/auth'
 import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { useToday } from '../../hooks/useToday'
@@ -36,6 +38,19 @@ export function HomePage() {
   const isOnline = useOnlineStatus()
   const today = useToday()
   const isDesktop = user?.role === 'user-desktop'
+  const {
+    mode: sessionMode,
+    operator,
+    pendingItems,
+    isSubmitting: isSubmittingPending,
+    submitError,
+    startSession,
+    clearSession,
+    removePendingItem,
+    submitPendingItems,
+  } = useDesktopOperator()
+  const activeOperator = sessionMode === mode ? operator : null
+  const needsNik = isDesktop && !activeOperator
 
   useEffect(() => {
     if (user?.isAdminPc || user?.isAdmin || user?.isSuperAdmin) {
@@ -203,11 +218,12 @@ export function HomePage() {
             <input
               type="text"
               value={searchQuery}
-              autoFocus={isDesktop}
+              autoFocus={isDesktop && !needsNik}
+              disabled={needsNik}
               onChange={(e) => handleSearchChange(e.target.value)}
               onKeyDown={handleSearchKeyDown}
               placeholder="Search or scan locator..."
-              className="input-field pl-10 pr-10 font-medium"
+              className="input-field pl-10 pr-10 font-medium disabled:opacity-50"
             />
             {searchQuery ? (
               <button
@@ -344,6 +360,23 @@ export function HomePage() {
         onSuccess={() => loadData()}
         mode={mode}
       />
+
+      {isDesktop && (
+        <DesktopOperatorPopup
+          active={isDesktop}
+          mode={mode}
+          operator={activeOperator}
+          items={pendingItems.map((item) => ({ id: item.id, part: item.part, qty: item.qty }))}
+          isSubmitting={isSubmittingPending}
+          submitError={submitError}
+          canRemoveItems
+          onVerified={(op) => startSession(mode, op)}
+          onCancelGate={() => navigate('/')}
+          onCloseSession={clearSession}
+          onRemoveItem={removePendingItem}
+          onSubmit={() => void submitPendingItems()}
+        />
+      )}
     </div>
   )
 }

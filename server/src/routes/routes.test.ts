@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FastifyInstance } from 'fastify'
 
-const { mockQuery, mockPoolEnd } = vi.hoisted(() => ({
+const { mockQuery, mockPoolEnd, mockWithUser } = vi.hoisted(() => ({
   mockQuery: vi.fn(),
   mockPoolEnd: vi.fn(async () => undefined),
+  mockWithUser: vi.fn(),
 }))
 
 vi.mock('../db.js', () => ({
@@ -14,9 +15,13 @@ vi.mock('../db.js', () => ({
   withApi: async (fn: (client: { query: typeof mockQuery }) => Promise<unknown>) =>
     fn({ query: mockQuery }),
   withUser: async (
-    _userId: string,
-    fn: (client: { query: typeof mockQuery }) => Promise<unknown>
-  ) => fn({ query: mockQuery }),
+    userId: string,
+    fn: (client: { query: typeof mockQuery }) => Promise<unknown>,
+    actorUserId?: string
+  ) => {
+    mockWithUser(userId, actorUserId)
+    return fn({ query: mockQuery })
+  },
 }))
 
 import { buildApp } from '../index.js'
@@ -50,6 +55,7 @@ describe('API route integration & role matrix', () => {
 
   beforeEach(() => {
     mockQuery.mockReset()
+    mockWithUser.mockReset()
     mockQuery.mockResolvedValue({ rows: [], rowCount: 0 })
   })
 
@@ -291,13 +297,13 @@ describe('API route integration & role matrix', () => {
   })
 
   it('batches throw and outbound scan requests', async () => {
-    const staffCookie = await cookieFor('staff')
+    const desktopCookie = await cookieFor('user-desktop')
     const ids = [TARGET_ID, '00000000-0000-0000-0000-000000000003']
 
     const throwRes = await app.inject({
       method: 'POST',
       url: '/api/items/bulk-throw',
-      headers: { cookie: staffCookie },
+      headers: { cookie: desktopCookie },
       payload: { ids, reason: 'ZONK' },
     })
     expect(throwRes.statusCode).toBe(200)
@@ -318,7 +324,7 @@ describe('API route integration & role matrix', () => {
     const batchRes = await app.inject({
       method: 'POST',
       url: '/api/outbound/scan-batch',
-      headers: { cookie: staffCookie },
+      headers: { cookie: desktopCookie },
       payload: {
         items: [
           { part: 'PART-A', qty: 1, unique: 'U1' },
@@ -664,8 +670,8 @@ describe('API route integration & role matrix', () => {
     expect(mockQuery).toHaveBeenCalledWith(calledSql, ['2026-12-23', '2026-12-29'])
   })
 
-  it('restricts GET /api/logs/validation-trx to admin and super-admin', async () => {
-    for (const role of ['staff', 'user-desktop', 'admin-pc']) {
+  it('restricts GET /api/logs/validation-trx to admin only', async () => {
+    for (const role of ['staff', 'user-desktop', 'admin-pc', 'super-admin']) {
       const res = await app.inject({
         method: 'GET',
         url: '/api/logs/validation-trx?date=2026-12-23&shifts=1,3',
@@ -674,22 +680,488 @@ describe('API route integration & role matrix', () => {
       expect(res.statusCode).toBe(403)
     }
 
-    for (const role of ['admin', 'super-admin']) {
-      mockQuery
-        .mockResolvedValueOnce({ rows: [], rowCount: 0 })
-        .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+    mockQuery
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 })
+      .mockResolvedValueOnce({ rows: [], rowCount: 0 })
 
+    const res = await app.inject({
+      method: 'GET',
+      url: '/api/logs/validation-trx?date=2026-12-23&shifts=1,3',
+      headers: { cookie: await cookieFor('admin') },
+    })
+    expect(res.statusCode).toBe(200)
+    const body = res.json()
+    expect(body.date).toBe('2026-12-23')
+    expect(body.requestedShifts).toEqual([1, 3])
+    expect(body.shiftsMeta).toHaveLength(3)
+    expect(body.rows).toEqual([])
+  })
+
+  it('prevents admin from escalating to, modifying, or deleting super-admin accounts', async () => {
+    const adminCookie = await cookieFor('admin')
+    const superCookie = await cookieFor('super-admin')
+
+    const escalatePatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/profiles/${TARGET_ID}`,
+      headers: { cookie: adminCookie },
+      payload: { approved: true, role: 'super-admin' },
+    })
+    expect(escalatePatch.statusCode).toBe(403)
+    expect(escalatePatch.json().code).toBe('FORBIDDEN')
+    expect(mockQuery).not.toHaveBeenCalled()
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ role: 'super-admin' }], rowCount: 1 })
+    const modifySuperPatch = await app.inject({
+      method: 'PATCH',
+      url: `/api/profiles/${TARGET_ID}`,
+      headers: { cookie: adminCookie },
+      payload: { approved: false, role: 'staff' },
+    })
+    expect(modifySuperPatch.statusCode).toBe(403)
+    expect(modifySuperPatch.json().code).toBe('FORBIDDEN')
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ role: 'super-admin' }], rowCount: 1 })
+    const deleteSuper = await app.inject({
+      method: 'DELETE',
+      url: `/api/profiles/${TARGET_ID}`,
+      headers: { cookie: adminCookie },
+    })
+    expect(deleteSuper.statusCode).toBe(403)
+    expect(deleteSuper.json().code).toBe('FORBIDDEN')
+
+    const escalateRpc = await app.inject({
+      method: 'POST',
+      url: '/api/rpc/admin_set_user',
+      headers: { cookie: adminCookie },
+      payload: { user_id: TARGET_ID, approved: true, role: 'super-admin' },
+    })
+    expect(escalateRpc.statusCode).toBe(403)
+    expect(escalateRpc.json().code).toBe('FORBIDDEN')
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ role: 'super-admin' }], rowCount: 1 })
+    const deleteSuperRpc = await app.inject({
+      method: 'POST',
+      url: '/api/rpc/admin_delete_user',
+      headers: { cookie: adminCookie },
+      payload: { target_user_id: TARGET_ID },
+    })
+    expect(deleteSuperRpc.statusCode).toBe(403)
+    expect(deleteSuperRpc.json().code).toBe('FORBIDDEN')
+
+    mockQuery.mockReset()
+    mockQuery.mockResolvedValueOnce({ rows: [{ role: 'staff' }], rowCount: 1 })
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 })
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 })
+    const validAdminChange = await app.inject({
+      method: 'PATCH',
+      url: `/api/profiles/${TARGET_ID}`,
+      headers: { cookie: adminCookie },
+      payload: { approved: true, role: 'admin' },
+    })
+    expect(validAdminChange.statusCode).toBe(204)
+
+    mockQuery.mockReset()
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 })
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 })
+    const superAssign = await app.inject({
+      method: 'PATCH',
+      url: `/api/profiles/${TARGET_ID}`,
+      headers: { cookie: superCookie },
+      payload: { approved: true, role: 'super-admin' },
+    })
+    expect(superAssign.statusCode).toBe(204)
+
+    mockQuery.mockReset()
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 })
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 })
+    const superDelete = await app.inject({
+      method: 'DELETE',
+      url: `/api/profiles/${TARGET_ID}`,
+      headers: { cookie: superCookie },
+    })
+    expect(superDelete.statusCode).toBe(204)
+  })
+
+  it('rate limits /api/auth/signup per IP', async () => {
+    const remoteAddress = '198.51.100.42'
+    for (let i = 0; i < 10; i++) {
+      const res = await app.inject({
+        method: 'POST',
+        url: '/api/auth/signup',
+        remoteAddress,
+        payload: { name: 'Bad', nik: 'BAD@NIK', password: 'secret' },
+      })
+      expect(res.statusCode).toBe(400)
+    }
+
+    const limited = await app.inject({
+      method: 'POST',
+      url: '/api/auth/signup',
+      remoteAddress,
+      payload: { name: 'Bad', nik: 'BAD@NIK', password: 'secret' },
+    })
+    expect(limited.statusCode).toBe(429)
+    expect(limited.json().code).toBe('RATE_LIMITED')
+  })
+
+  it('blocks staff from transaction and outbound endpoints while keeping pivot access', async () => {
+    const staffCookie = await cookieFor('staff')
+
+    const blockedUrls = [
+      '/api/items/scan',
+      '/api/relocations',
+      '/api/scan/pending',
+      '/api/scan/submit',
+      '/api/outbound/scan',
+      '/api/outbound/scan-batch',
+      '/api/items/throw',
+      '/api/items/bulk-throw',
+      '/api/locators',
+      '/api/rpc/scan_item',
+      '/api/rpc/relocate_item',
+      '/api/rpc/mark_item_throw',
+      '/api/rpc/create_scan_pending',
+      '/api/rpc/submit_scan',
+      '/api/rpc/submit_out_scan',
+    ]
+
+    for (const url of blockedUrls) {
+      const res = await app.inject({
+        method: 'POST',
+        url,
+        headers: { cookie: staffCookie },
+        payload: {},
+      })
+      expect(res.statusCode).toBe(403)
+      expect(res.json().code).toBe('FORBIDDEN')
+    }
+
+    const pivotRes = await app.inject({
+      method: 'GET',
+      url: '/api/inventory/pivot?part=PART-A',
+      headers: { cookie: staffCookie },
+    })
+    expect(pivotRes.statusCode).toBe(200)
+
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          id: USER_ID,
+          name: 'Staff User',
+          nik: 'STAFF1',
+          role: 'staff',
+          approved: true,
+          must_change_password: false,
+          comp_code: null,
+        },
+      ],
+      rowCount: 1,
+    })
+    const meRes = await app.inject({
+      method: 'GET',
+      url: '/api/auth/me',
+      headers: { cookie: staffCookie },
+    })
+    expect(meRes.statusCode).toBe(200)
+  })
+
+  it('allows user-desktop to access inventory listing, totals, facets, and throw', async () => {
+    const desktopCookie = await cookieFor('user-desktop')
+
+    for (const url of [
+      '/api/inventory/listing?scope=full&grouped=true',
+      '/api/inventory/listing-totals',
+      '/api/inventory/listing-facets?column=part&grouped=true',
+    ]) {
       const res = await app.inject({
         method: 'GET',
-        url: '/api/logs/validation-trx?date=2026-12-23&shifts=1,3',
-        headers: { cookie: await cookieFor(role) },
+        url,
+        headers: { cookie: desktopCookie },
       })
       expect(res.statusCode).toBe(200)
-      const body = res.json()
-      expect(body.date).toBe('2026-12-23')
-      expect(body.requestedShifts).toEqual([1, 3])
-      expect(body.shiftsMeta).toHaveLength(3)
-      expect(body.rows).toEqual([])
     }
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: 'trx-throw-1' }], rowCount: 1 })
+    const throwRes = await app.inject({
+      method: 'POST',
+      url: '/api/items/throw',
+      headers: { cookie: desktopCookie },
+      payload: { itemId: TARGET_ID, note: 'ZONK' },
+    })
+    expect(throwRes.statusCode).toBe(200)
+    expect(throwRes.body).toBe('trx-throw-1')
+  })
+
+  it('allows only super-admin to create users via POST /api/admin/users', async () => {
+    const adminCookie = await cookieFor('admin')
+    const superCookie = await cookieFor('super-admin')
+
+    const denied = await app.inject({
+      method: 'POST',
+      url: '/api/admin/users',
+      headers: { cookie: adminCookie },
+      payload: { name: 'New Staff', nik: 'NEW001', password: 'password123', role: 'staff' },
+    })
+    expect(denied.statusCode).toBe(403)
+    expect(denied.json().code).toBe('FORBIDDEN')
+
+    mockQuery.mockReset()
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 }) // getCredentials (not found)
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: TARGET_ID }], rowCount: 1 }) // api_register_user
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 }) // admin_set_user
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 }) // api_write_audit_log
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          user_id: TARGET_ID,
+          email: 'new001@warehouse.local',
+          password_hash: 'hash',
+          name: 'New Staff',
+          nik: 'NEW001',
+          role: 'staff',
+          approved: true,
+          must_change_password: false,
+          comp_code: null,
+        },
+      ],
+      rowCount: 1,
+    }) // getCredentials
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          id: TARGET_ID,
+          name: 'New Staff',
+          nik: 'NEW001',
+          role: 'staff',
+          approved: true,
+          must_change_password: false,
+          comp_code: null,
+        },
+      ],
+      rowCount: 1,
+    }) // getProfile
+
+    const res = await app.inject({
+      method: 'POST',
+      url: '/api/admin/users',
+      headers: { cookie: superCookie },
+      payload: { name: 'New Staff', nik: 'NEW001', password: 'password123', role: 'staff' },
+    })
+    expect(res.statusCode).toBe(200)
+    expect(res.json()).toEqual({
+      user: {
+        id: TARGET_ID,
+        name: 'New Staff',
+        nik: 'NEW001',
+        role: 'staff',
+        approved: true,
+        compCode: null,
+        mustChangePassword: false,
+      },
+    })
+  })
+
+  it('blocks super-admin from labels endpoints while allowing admin', async () => {
+    const superCookie = await cookieFor('super-admin')
+    const adminCookie = await cookieFor('admin')
+
+    for (const req of [
+      { method: 'GET' as const, url: '/api/labels/print-log' },
+      { method: 'POST' as const, url: '/api/labels/print', payload: { items: [] } },
+      {
+        method: 'POST' as const,
+        url: '/api/rpc/create_print_labels',
+        payload: { p_station_code: 'ST0001', p_items: [] },
+      },
+    ]) {
+      const res = await app.inject({
+        method: req.method,
+        url: req.url,
+        headers: { cookie: superCookie },
+        payload: req.payload,
+      })
+      expect(res.statusCode).toBe(403)
+      expect(res.json().code).toBe('FORBIDDEN')
+    }
+
+    const adminPrintLog = await app.inject({
+      method: 'GET',
+      url: '/api/labels/print-log',
+      headers: { cookie: adminCookie },
+    })
+    expect(adminPrintLog.statusCode).toBe(200)
+
+    const adminLabelRpc = await app.inject({
+      method: 'POST',
+      url: '/api/rpc/create_print_labels',
+      headers: { cookie: adminCookie },
+      payload: { p_station_code: 'ST0001', p_items: [] },
+    })
+    expect(adminLabelRpc.statusCode).toBe(200)
+  })
+
+  it('verifies operator NIK for transaction roles only', async () => {
+    for (const role of ['staff', 'admin-pc']) {
+      const denied = await app.inject({
+        method: 'POST',
+        url: '/api/auth/verify-operator',
+        headers: { cookie: await cookieFor(role) },
+        payload: { nik: 'OP001' },
+      })
+      expect(denied.statusCode).toBe(403)
+    }
+
+    const desktopCookie = await cookieFor('user-desktop')
+
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 })
+    const missing = await app.inject({
+      method: 'POST',
+      url: '/api/auth/verify-operator',
+      headers: { cookie: desktopCookie },
+      payload: { nik: 'UNKNOWN' },
+    })
+    expect(missing.statusCode).toBe(404)
+    expect(missing.json().code).toBe('OPERATOR_NOT_FOUND')
+
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          user_id: TARGET_ID,
+          email: 'op001@warehouse.local',
+          password_hash: 'secret-hash',
+          name: 'Budi',
+          nik: 'op001',
+          role: 'staff',
+          approved: false,
+          must_change_password: false,
+        },
+      ],
+      rowCount: 1,
+    })
+    const unapproved = await app.inject({
+      method: 'POST',
+      url: '/api/auth/verify-operator',
+      headers: { cookie: desktopCookie },
+      payload: { nik: 'op001' },
+    })
+    expect(unapproved.statusCode).toBe(403)
+    expect(unapproved.json().code).toBe('OPERATOR_NOT_APPROVED')
+
+    mockQuery.mockResolvedValueOnce({
+      rows: [
+        {
+          user_id: TARGET_ID,
+          email: 'op001@warehouse.local',
+          password_hash: 'secret-hash',
+          name: 'Budi',
+          nik: 'op001',
+          role: 'staff',
+          approved: true,
+          must_change_password: false,
+        },
+      ],
+      rowCount: 1,
+    })
+    const ok = await app.inject({
+      method: 'POST',
+      url: '/api/auth/verify-operator',
+      headers: { cookie: desktopCookie },
+      payload: { nik: 'op001' },
+    })
+    expect(ok.statusCode).toBe(200)
+    expect(ok.json()).toEqual({
+      operator: {
+        id: TARGET_ID,
+        nik: 'OP001',
+        name: 'Budi',
+      },
+    })
+  })
+
+  it('passes verified operator user id as actorUserId for user-desktop mutations', async () => {
+    const desktopCookie = await cookieFor('user-desktop')
+    const operatorCredRow = { user_id: TARGET_ID, approved: true }
+
+    // Unknown operatorNik rejected with 404
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 0 })
+    const unknownScan = await app.inject({
+      method: 'POST',
+      url: '/api/items/scan',
+      headers: { cookie: desktopCookie },
+      payload: {
+        locatorId: TARGET_ID,
+        itemName: 'PART-A',
+        qty: 10,
+        operatorNik: 'NOPE',
+      },
+    })
+    expect(unknownScan.statusCode).toBe(404)
+    expect(unknownScan.json().code).toBe('OPERATOR_NOT_FOUND')
+
+    // IN scan
+    mockQuery.mockResolvedValueOnce({ rows: [operatorCredRow], rowCount: 1 })
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: 'item-1' }], rowCount: 1 })
+    const scanRes = await app.inject({
+      method: 'POST',
+      url: '/api/items/scan',
+      headers: { cookie: desktopCookie },
+      payload: {
+        locatorId: TARGET_ID,
+        itemName: 'PART-A',
+        qty: 10,
+        operatorNik: 'OP001',
+      },
+    })
+    expect(scanRes.statusCode).toBe(200)
+    expect(mockWithUser).toHaveBeenLastCalledWith(USER_ID, TARGET_ID)
+
+    // MOVE relocation
+    mockQuery.mockResolvedValueOnce({ rows: [operatorCredRow], rowCount: 1 })
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 })
+    const moveRes = await app.inject({
+      method: 'POST',
+      url: '/api/relocations',
+      headers: { cookie: desktopCookie },
+      payload: {
+        itemId: TARGET_ID,
+        toLocatorId: '00000000-0000-0000-0000-000000000003',
+        qty: 10,
+        operatorNik: 'OP001',
+      },
+    })
+    expect(moveRes.statusCode).toBe(204)
+    expect(mockWithUser).toHaveBeenLastCalledWith(USER_ID, TARGET_ID)
+
+    // OUT batch
+    mockQuery.mockResolvedValueOnce({ rows: [operatorCredRow], rowCount: 1 })
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: 'trx-out-1' }], rowCount: 1 })
+    const outRes = await app.inject({
+      method: 'POST',
+      url: '/api/outbound/scan-batch',
+      headers: { cookie: desktopCookie },
+      payload: {
+        items: [{ part: 'PART-A', qty: 10, unique: 'U1' }],
+        operatorNik: 'OP001',
+      },
+    })
+    expect(outRes.statusCode).toBe(200)
+    expect(mockWithUser).toHaveBeenLastCalledWith(USER_ID, TARGET_ID)
+
+    // THROW bulk
+    mockQuery.mockResolvedValueOnce({ rows: [operatorCredRow], rowCount: 1 })
+    mockQuery.mockResolvedValueOnce({ rows: [], rowCount: 1 })
+    const throwRes = await app.inject({
+      method: 'POST',
+      url: '/api/items/bulk-throw',
+      headers: { cookie: desktopCookie },
+      payload: {
+        ids: [TARGET_ID],
+        reason: 'ZONK',
+        operatorNik: 'OP001',
+      },
+    })
+    expect(throwRes.statusCode).toBe(200)
+    expect(mockWithUser).toHaveBeenLastCalledWith(USER_ID, TARGET_ID)
   })
 })

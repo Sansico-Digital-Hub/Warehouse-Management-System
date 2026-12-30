@@ -10,8 +10,10 @@ interface Props {
   requireAdminArea?: boolean
   adminOnly?: boolean
   superAdminOnly?: boolean
+  blockSuperAdmin?: boolean
   staffOnly?: boolean
   blockDesktop?: boolean
+  blockStaff?: boolean
 }
 
 export function ProtectedRoute({
@@ -20,8 +22,10 @@ export function ProtectedRoute({
   requireAdminArea = false,
   adminOnly = false,
   superAdminOnly = false,
+  blockSuperAdmin = false,
   staffOnly = false,
   blockDesktop = false,
+  blockStaff = false,
 }: Props) {
   const { session, loading, user } = useAuth()
   const location = useLocation()
@@ -59,6 +63,10 @@ export function ProtectedRoute({
     return <Navigate to={adminHomePath(user)} replace />
   }
 
+  if (blockSuperAdmin && isSuperAdmin) {
+    return <Navigate to={adminHome} replace />
+  }
+
   if (adminOnly && user.isAdminPc) {
     return <Navigate to="/admin/labels" replace />
   }
@@ -68,6 +76,10 @@ export function ProtectedRoute({
   }
 
   if (blockDesktop && user.isUserDesktop) {
+    return <Navigate to="/" replace />
+  }
+
+  if (blockStaff && user.role === 'staff') {
     return <Navigate to="/" replace />
   }
 

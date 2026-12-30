@@ -26,16 +26,24 @@ export async function withApi<T>(fn: (client: PoolClient) => Promise<T>): Promis
 
 export async function withUser<T>(
   userId: string,
-  fn: (client: PoolClient) => Promise<T>
+  fn: (client: PoolClient) => Promise<T>,
+  actorUserId?: string
 ): Promise<T> {
   const client = await pool.connect()
   try {
     await client.query('begin')
-    // Combine role + user id setup into a single round-trip.
-    await client.query(
-      "select set_config('role', 'authenticated', true), set_config('app.current_user_id', $1, true)",
-      [userId]
-    )
+    if (actorUserId) {
+      await client.query(
+        "select set_config('role', 'authenticated', true), set_config('app.current_user_id', $1, true), set_config('app.actor_user_id', $2, true)",
+        [userId, actorUserId]
+      )
+    } else {
+      // Combine role + user id setup into a single round-trip.
+      await client.query(
+        "select set_config('role', 'authenticated', true), set_config('app.current_user_id', $1, true)",
+        [userId]
+      )
+    }
     const result = await fn(client)
     await client.query('commit')
     return result

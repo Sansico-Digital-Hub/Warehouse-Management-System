@@ -33,7 +33,7 @@ export async function buildApp() {
     logger: {
       level: process.env.LOG_LEVEL ?? 'info',
     },
-    trustProxy: true,
+    trustProxy: config.trustProxy,
   })
 
   await app.register(cookie)

@@ -1,5 +1,6 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation, useParams } from 'react-router-dom'
 import { AuthProvider } from './contexts/AuthContext'
+import { DesktopOperatorProvider } from './contexts/DesktopOperatorContext'
 import { ProtectedRoute } from './components/ProtectedRoute'
 import { AdminLayout } from './components/AdminLayout'
 import { ProfileDrawerProvider } from './components/ProfileDrawer'
@@ -44,7 +45,8 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <ProfileDrawerProvider>
+        <DesktopOperatorProvider>
+          <ProfileDrawerProvider>
           <Routes>
             {/* Public Login & Registration */}
             <Route path="/login" element={<LoginPage />} />
@@ -68,7 +70,7 @@ export default function App() {
             <Route
               path="/locators"
               element={
-                <ProtectedRoute>
+                <ProtectedRoute blockStaff>
                   <HomePage />
                 </ProtectedRoute>
               }
@@ -78,7 +80,7 @@ export default function App() {
             <Route
               path="/locators/:id/qr"
               element={
-                <ProtectedRoute blockDesktop>
+                <ProtectedRoute blockDesktop blockStaff>
                   <QRPage />
                 </ProtectedRoute>
               }
@@ -86,7 +88,7 @@ export default function App() {
             <Route
               path="/locators/:id"
               element={
-                <ProtectedRoute staffOnly>
+                <ProtectedRoute staffOnly blockStaff>
                   <LocatorPage />
                 </ProtectedRoute>
               }
@@ -138,13 +140,27 @@ export default function App() {
               <Route
                 path="/admin/validation"
                 element={
-                  <ProtectedRoute adminOnly>
+                  <ProtectedRoute adminOnly blockSuperAdmin>
                     <ValidationPage />
                   </ProtectedRoute>
                 }
               />
-              <Route path="/admin/labels" element={<BuatLabelPage />} />
-              <Route path="/admin/print-log" element={<PrintLogPage />} />
+              <Route
+                path="/admin/labels"
+                element={
+                  <ProtectedRoute blockSuperAdmin>
+                    <BuatLabelPage />
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/admin/print-log"
+                element={
+                  <ProtectedRoute blockSuperAdmin>
+                    <PrintLogPage />
+                  </ProtectedRoute>
+                }
+              />
               <Route path="/admin/buat-label" element={<LocalRedirect to="/admin/labels" />} />
               <Route
                 path="/admin/inspection"
@@ -180,6 +196,7 @@ export default function App() {
             <Route path="*" element={<Navigate to="/" replace />} />
           </Routes>
         </ProfileDrawerProvider>
+        </DesktopOperatorProvider>
       </AuthProvider>
     </BrowserRouter>
   )

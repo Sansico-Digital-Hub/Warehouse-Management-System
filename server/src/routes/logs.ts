@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { withUser } from '../db.js'
-import { authUser, requireAdmin, requireOperational } from '../auth/middleware.js'
+import { authUser, requireOperational, requireRole } from '../auth/middleware.js'
 import {
   buildValidationTrxResponse,
   getOperationalWindow,
@@ -56,7 +56,7 @@ export async function logRoutes(app: FastifyInstance): Promise<void> {
     return rows
   })
 
-  app.get('/api/logs/validation-trx', { preHandler: requireAdmin }, async (request) => {
+  app.get('/api/logs/validation-trx', { preHandler: requireRole('admin') }, async (request) => {
     const query = validationTrxQuery.parse(request.query)
     const requestedShifts = parseRequestedShifts(query.shifts)
     const { startIso, endIso } = getOperationalWindow(query.date)

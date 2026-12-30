@@ -5,7 +5,7 @@
 > sebelum aplikasi benar-benar dijalankan di produksi.
 >
 > Tanggal review awal: 2026-12-11
-> Terakhir diselaraskan dengan kode: 2026-12-16
+> Terakhir diselaraskan dengan kode: 2026-12-30
 >
 > Legenda status: `[x]` selesai · `[~]` sebagian/termitigasi · `[ ]` terbuka
 
@@ -43,9 +43,9 @@
 | Topik | Keputusan | Catatan keamanan |
 |---|---|---|
 | `.env` / secret | `.env`, `.env.admin`, `server/.env` **tidak lagi ter-track** di index Git | **Tetap wajib** rotasi key lama + purge history (lihat S1) |
-| `xlsx` | **Tidak** di-upgrade (`xlsx@0.18.5` dipertahankan untuk fitur) | Risiko CVE dimitigasi dengan membatasi ukuran/tipe file upload (belum diimplementasikan) |
-| Password policy | Tetap minimal **6** karakter | Risiko diterima; diimbangi rate limit server + Argon2 |
-| Deploy | Cutover ke **PostgreSQL + Fastify + Nginx/Docker**, lepas Supabase/Vercel | `vercel.json` masih ada, hapus setelah cutover. `scripts/migrate-supabase-to-pg.mjs` hanya untuk migrasi sekali jalan |
+| `xlsx` | **Tidak** di-upgrade (`xlsx@0.18.5` dipertahankan untuk fitur) | Risiko CVE dimitigasi dengan validasi ukuran/ekstensi/MIME sebelum parsing (`src/lib/excelValidation.ts`) |
+| Password policy | Tetap minimal **6** karakter | Risiko diterima; diimbangi Argon2 (catatan: lockout login dihapus di commit `1958c6d`, lihat S7) |
+| Deploy | Cutover ke **PostgreSQL + Fastify + Nginx/Docker**, lepas Supabase/Vercel | `vercel.json` sudah dihapus. `scripts/migrate-supabase-to-pg.mjs` hanya untuk migrasi sekali jalan |
 | Super-admin | Satu user non-developer yang mengelola user tanpa akses DB/backend | Reset password via API + `force-logout` + audit log tanpa plaintext |
 | Default seed | Akun seed (`SUPERADMIN`/`ADMIN`/`USER`) hanya untuk instalasi awal | **Wajib** diganti sebelum go-live; jangan jalankan ulang seed di produksi |
 
@@ -61,50 +61,48 @@
 - **Riwayat Git masih menyimpan secret lama:** `.env` muncul di 6 commit dan `.env.admin`
   di 4 commit (termasuk commit kredensial Supabase `9e8f38b`), lalu dihapus di `aed704f`.
   Siapa pun yang punya akses ke history bisa membaca kredensial lama.
-- **`users.json` dan `scripts/users.json` masih ter-track** dan berisi nama/NIK/role
-  (tidak ada password, tetapi tetap data pribadi). `.gitignore` tidak otomatis
-  meng-untrack file yang sudah tercatat.
-- **Tindakan:** rotasi semua kredensial yang pernah masuk history; `git rm --cached
-  users.json scripts/users.json`, lalu sediakan template kosong (mis.
-  `scripts/users.example.json`) sesuai `scripts/create-users.mjs`; purge history bila
-  repo dibagikan.
+- **`users.json` dan `scripts/users.json` sudah di-untrack** dari Git index
+  (file lokal tetap ada di disk, `scripts/users.json` ditambahkan ke `.gitignore`), dan
+  template kosong tanpa data pribadi tersedia di `scripts/users.example.json`
+  (dirujuk oleh `scripts/create-users.mjs`).
+- **Tindakan tersisa (manual):** rotasi semua kredensial yang pernah masuk history;
+  purge history bila repo dibagikan.
 
 **[x] S2. Tulis tabel langsung oleh user approved (sudah digabung)**
 - Isi hardening yang dulu `002_api_hardening.sql` sudah menyatu ke
-  `supabase/migrations/000_main_query.sql` (bagian `SOURCE: 002_api_hardening.sql (merged)`).
+  `database/migrations/000_main_query.sql`.
 - Grant `INSERT/UPDATE/DELETE` langsung dari role `authenticated` dicabut untuk tabel
   ledger/arsip/label/pending; akses tulis yang tersisa hanya yang dipakai route API
   (`items`, `locators`, `parts_master`, `profiles`) dan tetap dijaga RLS + middleware role.
-- **Syarat:** file `000_main_query.sql` harus benar-benar dijalankan di DB target.
+- **Syarat:** pastikan `database/migrations/000_main_query.sql` (install baru) atau
+  `database/migrations/security_patch.sql` (DB aktif) benar-benar dijalankan di DB target.
   File `001`–`003` sudah dihapus karena isinya sudah digabung.
 
 ### TINGGI
 
-**[ ] S3. Eskalasi role `admin` → `super-admin` (MASIH TERBUKA)**
-- `public.admin_set_user` (`000_main_query.sql:3902-3955`) memakai `public.is_admin()`
-  yang bernilai `true` untuk `admin` **dan** `super-admin` (`:3867-3878`).
-  Fungsi mengizinkan `role = 'super-admin'` (`:3922`); satu-satunya guard adalah
-  "tidak boleh menghapus super-admin terakhir" (`:3933-3940`).
-- `PATCH /api/profiles/:id` (`server/src/routes/admin.ts:31-54`) memakai `requireAdmin`
-  (`admin` + `super-admin`) lalu meneruskan `role` dari body.
-- `admin_delete_user` (`000_main_query.sql:3961-4012`) juga bisa dipanggil `admin`
-  dan hanya melarang penghapusan super-admin terakhir.
-- **Dampak:** `admin` biasa bisa menaikkan akun lain menjadi `super-admin`, atau
-  menghapus super-admin bila jumlahnya lebih dari satu.
-- Helper `public.is_super_admin()` sudah tersedia (`:3881-3892`) tetapi belum dipakai
-  untuk operasi sensitif ini.
-- **Perbaikan:** gunakan `is_super_admin()` saat target/role adalah `super-admin`,
-  dan batasi `PATCH /api/profiles/:id` untuk perubahan role `super-admin` hanya oleh
-  `super-admin`; tambahkan test regresi.
+**[x] S3. Eskalasi role `admin` → `super-admin` (TERTUTUP)**
+- **DB (`database/migrations/000_main_query.sql` & `database/migrations/security_patch.sql`):**
+  `public.admin_set_user` menolak perubahan jika `role = 'super-admin'` atau target
+  ber-role `super-admin` tanpa `public.is_super_admin()`. `public.admin_delete_user`
+  menolak penghapusan akun `super-admin` tanpa `public.is_super_admin()`.
+- **REST API (`server/src/routes/admin.ts`):** `PATCH /api/profiles/:id` dan
+  `DELETE /api/profiles/:id` memeriksa role pemanggil dan target sebelum memanggil RPC.
+- **RPC (`server/src/routes/rpc.ts`):** guard defense-in-depth serupa untuk
+  `POST /api/rpc/admin_set_user` dan `POST /api/rpc/admin_delete_user`.
+- **UI (`src/pages/admin/ManageUsersPage.tsx`):** baris `super-admin` dikunci dan
+  opsi `super-admin` dinonaktifkan bagi `admin` biasa.
+- **Tes:** diuji di `server/src/routes/routes.test.ts`.
 
 ### SEDANG
 
-**[ ] S4. `xlsx@0.18.5` CVE + validasi file upload**
-- Dipakai di `src/lib/barcodeExcel.ts` dan `src/lib/exportExcel.ts`.
-- `handleFile` di `src/pages/admin/UpdateDataPage.tsx:306-337` langsung memanggil
-  `parseBarcodeWorkbook(file)` **tanpa** cek ukuran maupun tipe file. Atribut
-  `accept=".xlsx,.xls,.csv"` (`:378-379`) hanya filter UI, bukan validasi keamanan.
-- **Perbaikan:** batasi ukuran (mis. 5 MB) dan ekstensi/MIME sebelum parsing.
+**[x] S4. `xlsx@0.18.5` CVE + validasi file upload (TERMITIGASI)**
+- Dipakai di `src/lib/barcodeExcel.ts`, `src/lib/exportExcel.ts`, dan
+  `src/lib/validationEngine.ts`.
+- Validator terpusat `src/lib/excelValidation.ts` (`validateExcelFile`) membatasi file
+  kosong, ukuran maksimal (`5 MB` untuk import barcode di `parseBarcodeWorkbook`,
+  `20 MB` untuk workbook validasi di `ValidationPage.tsx`), ekstensi, serta MIME type
+  sebelum `file.arrayBuffer()` / parsing `xlsx`.
+- **Tes:** diuji di `src/__tests__/excelValidation.test.ts`.
 
 **[x] S5. `dangerouslySetInnerHTML` untuk QR SVG (RISIKO RENDAH)**
 - Ada di `src/components/CrispQRCode.tsx:71` dan
@@ -115,13 +113,18 @@
 - Ada di `src/lib/printAgent.ts`; nilai apa pun di bundle browser bukan secret sejati.
   Jika dipakai, agent wajib bind ke `127.0.0.1`. Alur cetak utama memakai `window.print()`.
 
-**[x] S7. Password policy & lockout login (TERMITIGASI)**
+**[~] S7. Password policy & lockout login (SEBAGIAN — PERLU KONFIRMASI)**
 - Hashing **Argon2** (`@node-rs/argon2`) + migrasi otomatis hash bcrypt legacy saat login
-  (`server/src/auth/passwords.ts`, `server/src/routes/auth.ts:185-193`).
-- Rate limit login server-side per `nik|ip`: maks `LOGIN_MAX_FAILURES` (default 10) gagal
-  per `LOGIN_WINDOW_MINUTES` (default 15) (`server/src/routes/auth.ts:108-129,157-163`).
-- Pesan error login generik: `Invalid NIK or password.` (`:168`, `:173`).
+  (`server/src/auth/passwords.ts`, `server/src/routes/auth.ts`).
+- Pesan error login generik: `Invalid NIK or password.`.
 - Password minimal tetap 6 karakter (keputusan produk).
+- **Catatan regresi:** rate limit / lockout login (`login_attempts` di server dan
+  lockout client-side di `LoginPage.tsx`) **telah dihapus di commit `1958c6d`**.
+  Tabel `public.login_attempts` masih ada di skema DB, namun tidak lagi dipakai oleh
+  `POST /api/auth/login`. Konfirmasi pemilik produk diperlukan apakah lockout login
+  ingin diaktifkan kembali sebelum go-live.
+- **Rate limit signup:** `POST /api/auth/signup` kini dibatasi per-IP in-memory
+  (`SIGNUP_WINDOW_MINUTES` default 15, `SIGNUP_MAX_ATTEMPTS` default 10).
 
 **[x] S8. Sesi tidak lagi di `localStorage`**
 - Token akses & refresh hanya di cookie `HttpOnly` + `SameSite=Strict`
@@ -171,23 +174,25 @@ Kondisi sekarang masih konfigurasi development.
      di database produksi.
    - Hapus/nonaktifkan akun yang tidak dipakai.
 3. **Role escalation (S3)**
-   - Terapkan perbaikan S3 sebelum memberi akses `admin` ke user sungguhan.
+   - Perubahan kode dan patch SQL sudah siap; jalankan `database/migrations/security_patch.sql`
+     pada database aktif sebelum memberi akses `admin` ke user sungguhan.
 4. **Exposure jaringan**
-   - API listen `0.0.0.0:8787` (`server/src/index.ts:106`) dan `trustProxy: true`
-     (`:35`). Rate limit login berbasis `request.ip`; jika API bisa diakses langsung,
-     `X-Forwarded-For` bisa dipalsukan untuk mengakali limit.
-   - Pastikan API hanya bisa diakses lewat nginx/jaringan internal, atau set
-     `trustProxy` ke alamat proxy yang tepercaya.
+   - API listen `0.0.0.0:8787` (`server/src/index.ts`). `trustProxy` sekarang memakai
+     `config.trustProxy` (default `'loopback, linklocal, uniquelocal'`, dapat diatur lewat
+     `TRUST_PROXY` di `server/.env`) sehingga hanya proxy lokal/jaringan privat (nginx/Docker)
+     yang dipercaya untuk `X-Forwarded-For`.
+   - Tetap pastikan API hanya bisa diakses lewat nginx/jaringan internal.
 5. **Upload Excel (S4)**
-   - Tambahkan batas ukuran dan validasi tipe file sebelum `xlsx` mem-parsing.
+   - Sudah dimitigasi dengan `src/lib/excelValidation.ts` (batas ukuran, ekstensi, MIME).
 6. **Git & data**
+   - `users.json` dan `scripts/users.json` sudah di-untrack; template ada di
+     `scripts/users.example.json`.
    - Rotasi kredensial lama yang pernah ada di history; purge history bila repo dibagikan.
-   - `git rm --cached users.json scripts/users.json` (sisakan template kosong, mis.
-     `scripts/users.example.json`).
 7. **Cutover**
-   - Terapkan `000_main_query.sql` sekali di DB kosong; migrasikan data bila perlu
+   - Terapkan `database/migrations/000_main_query.sql` sekali di DB kosong (atau
+     `database/migrations/security_patch.sql` pada DB aktif); migrasikan data bila perlu
      (`scripts/migrate-supabase-to-pg.mjs`, hanya sekali).
-   - Hapus `vercel.json` setelah nginx/Docker aktif.
+   - `vercel.json` sudah tidak ada di repo.
    - Jika print agent (`127.0.0.1:7482`) dipakai di produksi, sesuaikan CSP
      `connect-src` di `nginx.conf` agar tidak memblokir agent.
 
@@ -195,23 +200,23 @@ Kondisi sekarang masih konfigurasi development.
 
 ## 5. Sisa Rencana Remediasi
 
-### P0 — Sebelum go-live
+### P0 — Sebelum go-live (tindakan manual/operasional)
 1. Rotasi `AUTH_JWT_SECRET`, password `postgres`/`wms_api`, dan akun seed default.
-2. Set konfigurasi production (`NODE_ENV`, `COOKIE_SECURE`, `DATABASE_URL`, origin).
-3. Purge/rotasi secret di Git history; untrack `users.json`.
-4. Pastikan API tidak terekspos publik dan `trustProxy` aman.
-5. Jalankan `000_main_query.sql` sekali; jangan ulang seed di produksi.
+2. Set konfigurasi production (`NODE_ENV`, `COOKIE_SECURE`, `DATABASE_URL`, `TRUST_PROXY`, origin).
+3. Purge/rotasi secret di Git history.
+4. Pastikan API tidak terekspos publik (hanya di balik nginx/jaringan internal).
+5. Jalankan `database/migrations/000_main_query.sql` sekali di DB kosong (atau `database/migrations/security_patch.sql` di DB aktif); jangan ulang seed di produksi.
+6. Konfirmasi apakah rate limit/lockout `POST /api/auth/login` (dihapus di commit `1958c6d`) perlu diaktifkan kembali.
 
 ### P1 — Authorization & Transaksi
-6. Tutup S3 (`is_super_admin()` + `requireRole('super-admin')` untuk perubahan role
-   sensitif) dan tambah test.
-7. Terapkan idempotency (`p_request_id`) dan guard unik atomik `OUT` sesuai `plan.md` Fase 1.
+7. `[x]` Tutup S3 (`is_super_admin()` + guard REST/RPC/UI untuk perubahan role & hapus `super-admin`) dan tambah test.
+8. `[x]` Guard unik atomik `OUT` di `submit_out_scan` (`pg_advisory_xact_lock` + index `idx_log_entry_out_unique`); catatan: idempotency `p_request_id` masih belum diterapkan.
 
 ### P2 — Hardening
-8. Validasi ukuran/tipe file Excel (S4).
-9. Hapus `vercel.json`; sesuaikan CSP bila memakai print agent.
-10. Pertimbangkan rate limit untuk `/api/auth/signup` dan endpoint publik lain.
-11. Opsional: image nginx non-root, pemindaian dependency (`xlsx`, `npm audit`).
+9. `[x]` Validasi ukuran/ekstensi/MIME file Excel (S4).
+10. `[x]` `vercel.json` sudah dihapus; sesuaikan CSP `connect-src` bila memakai print agent.
+11. `[x]` Rate limit in-memory per-IP untuk `/api/auth/signup`.
+12. Opsional: image nginx non-root, pemindaian dependency (`xlsx`, `npm audit`).
 
 ---
 
@@ -233,7 +238,8 @@ npm run build
 
 - CSRF: `POST /api/locators` dengan `Origin: https://evil.example.com` harus `403 CSRF_FORBIDDEN`;
   dengan origin sama harus lolos ke handler.
-- Rate limit: kirim login salah berulang hingga muncul `429 RATE_LIMITED`.
+- Rate limit signup: kirim `POST /api/auth/signup` melebihi `SIGNUP_MAX_ATTEMPTS` hingga muncul `429 RATE_LIMITED`.
+- Rate limit login: saat ini nonaktif sejak commit `1958c6d` (perlu diaktifkan ulang bila diwajibkan sebelum go-live).
 - Dev proxy: request dari browser ke Vite harus sampai ke API (bukan `403 Origin tidak diizinkan`).
 
 ---
@@ -241,16 +247,18 @@ npm run build
 ## 7. Checklist
 
 - [x] `.env` / `.env.admin` / `server/.env` tidak ter-track di index Git
-- [ ] Secret lama di history dirotasi + history dipurge (S1)
-- [ ] `users.json` / `scripts/users.json` tidak lagi menyimpan data user nyata (S1)
-- [x] `000_main_query.sql` memuat hardening grant tabel ledger/arsip/label/pending (S2)
-- [ ] Role `super-admin` hanya bisa diberikan/diubah oleh `super-admin` (S3)
+- [ ] Secret lama di history dirotasi + history dipurge (S1, manual)
+- [x] `users.json` / `scripts/users.json` di-untrack dari Git + template `scripts/users.example.json` (S1)
+- [x] `database/migrations/000_main_query.sql` memuat hardening grant tabel ledger/arsip/label/pending (S2)
+- [x] Role `super-admin` hanya bisa diberikan/diubah/dihapus oleh `super-admin` (S3)
+- [x] `database/migrations/security_patch.sql` tersedia untuk patch DB aktif (S3 + lock `OUT`)
 - [x] Role matrix `admin-pc` / `staff` / `admin` / `super-admin` ditegakkan di Fastify
 - [x] Super-admin reset password, force logout, dan audit log tanpa plaintext
 - [x] Cookie `HttpOnly` + `SameSite=Strict`, refresh token dirotasi & di-hash
-- [x] Argon2 + migrasi bcrypt legacy + rate limit login server-side
+- [~] Argon2 + migrasi bcrypt legacy aktif; lockout login perlu konfirmasi (dihapus di commit `1958c6d`) (S7)
+- [x] Rate limit per-IP untuk `/api/auth/signup` dan `trustProxy` diperketat
 - [x] CSP + security header + proteksi CSRF `Origin` (API & nginx)
 - [x] Query terparameterisasi, Zod validation, RPC whitelist, role DB least-privilege
-- [ ] Batas ukuran & tipe file Excel sebelum parsing `xlsx` (S4)
-- [ ] Kredensial dev/default diganti dan konfigurasi production diterapkan
-- [ ] `vercel.json` dihapus setelah cutover
+- [x] Batas ukuran, ekstensi & MIME file Excel sebelum parsing `xlsx` (S4)
+- [ ] Kredensial dev/default diganti dan konfigurasi production diterapkan (manual)
+- [x] `vercel.json` sudah tidak ada di repo

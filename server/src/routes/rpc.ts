@@ -6,6 +6,7 @@ import {
   ADMIN_ROLES,
   LABEL_ROLES,
   OPERATIONAL_ROLES,
+  TRANSACTION_ROLES,
   authUser,
   requireApproved,
 } from '../auth/middleware.js'
@@ -29,7 +30,7 @@ const RPC_MAP: Record<string, RpcSpec> = {
   scan_item: {
     args: ['p_locator_id', 'p_item_name', 'p_qty', 'p_md_date', 'p_unique'],
     mode: 'rows',
-    roles: OPERATIONAL_ROLES,
+    roles: TRANSACTION_ROLES,
   },
   find_active_item_by_unique: {
     args: ['p_unique'],
@@ -39,10 +40,10 @@ const RPC_MAP: Record<string, RpcSpec> = {
   relocate_item: {
     args: ['p_item_id', 'p_to_locator_id', 'p_qty', 'p_note'],
     mode: 'void',
-    roles: OPERATIONAL_ROLES,
+    roles: TRANSACTION_ROLES,
   },
   get_inventory_listing: { args: [], mode: 'rows', roles: OPERATIONAL_ROLES },
-  mark_item_throw: { args: ['p_item_id', 'p_note'], mode: 'scalar', roles: OPERATIONAL_ROLES },
+  mark_item_throw: { args: ['p_item_id', 'p_note'], mode: 'scalar', roles: TRANSACTION_ROLES },
   get_log_rows: { args: ['p_from', 'p_to'], mode: 'rows', roles: OPERATIONAL_ROLES },
   get_monitoring_events: { args: ['p_from', 'p_to'], mode: 'rows', roles: OPERATIONAL_ROLES },
   create_print_labels: {
@@ -68,13 +69,13 @@ const RPC_MAP: Record<string, RpcSpec> = {
       'p_label_id',
     ],
     mode: 'scalar',
-    roles: OPERATIONAL_ROLES,
+    roles: TRANSACTION_ROLES,
   },
-  submit_scan: { args: ['p_pending_id'], mode: 'scalar', roles: OPERATIONAL_ROLES },
+  submit_scan: { args: ['p_pending_id'], mode: 'scalar', roles: TRANSACTION_ROLES },
   submit_out_scan: {
     args: ['p_part', 'p_qty', 'p_unique', 'p_locator_id'],
     mode: 'scalar',
-    roles: OPERATIONAL_ROLES,
+    roles: TRANSACTION_ROLES,
   },
 }
 
@@ -97,6 +98,47 @@ export async function rpcRoutes(app: FastifyInstance): Promise<void> {
     const user = authUser(request)
     if (!spec.roles.includes(user.role)) {
       throw new ApiError(403, 'Anda tidak punya akses ke aksi ini.', 'FORBIDDEN')
+    }
+
+    if (user.role !== 'super-admin') {
+      if (params.fn === 'admin_set_user') {
+        if (body.role === 'super-admin') {
+          throw new ApiError(
+            403,
+            'Hanya super-admin yang dapat menetapkan atau mengubah akun super-admin.',
+            'FORBIDDEN'
+          )
+        }
+        if (typeof body.user_id === 'string') {
+          await withUser(user.id, async (client) => {
+            const { rows } = await client.query<{ role: string }>(
+              'select role from public.profiles where id = $1',
+              [body.user_id]
+            )
+            if (rows[0]?.role === 'super-admin') {
+              throw new ApiError(
+                403,
+                'Hanya super-admin yang dapat menetapkan atau mengubah akun super-admin.',
+                'FORBIDDEN'
+              )
+            }
+          })
+        }
+      } else if (params.fn === 'admin_delete_user' && typeof body.target_user_id === 'string') {
+        await withUser(user.id, async (client) => {
+          const { rows } = await client.query<{ role: string }>(
+            'select role from public.profiles where id = $1',
+            [body.target_user_id]
+          )
+          if (rows[0]?.role === 'super-admin') {
+            throw new ApiError(
+              403,
+              'Hanya super-admin yang dapat menghapus akun super-admin.',
+              'FORBIDDEN'
+            )
+          }
+        })
+      }
     }
 
     const values = spec.args.map((name) => serializeArg(name, body[name] ?? null))

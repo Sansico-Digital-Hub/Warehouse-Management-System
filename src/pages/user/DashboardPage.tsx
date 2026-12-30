@@ -2,6 +2,8 @@ import { useState, useRef, useEffect, useCallback } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { Html5Qrcode } from 'html5-qrcode'
 import { useAuth } from '../../contexts/AuthContext'
+import { useDesktopOperator } from '../../contexts/DesktopOperatorContext'
+import { DesktopOperatorPopup } from '../../components/DesktopOperatorPopup'
 import {
   getPartsMaster,
   submitOutScanBatch,
@@ -13,13 +15,18 @@ import { playSuccessBeep, playErrorTone, playDuplicateBuzz } from '../../lib/aud
 import { ScanInputBar } from '../../components/ScanInputBar'
 import { adminHomePath } from '../../lib/auth'
 import { PivotPage } from '../admin/PivotPage'
+import { InventoryPage } from '../admin/InventoryPage'
 
 
-type DashboardTab = 'transactions' | 'scan-out' | 'pivot' | 'profile'
+type DashboardTab = 'transactions' | 'scan-out' | 'pivot' | 'inventory' | 'profile'
 
-function parseDashboardTab(value: string | null): DashboardTab {
+function parseDashboardTab(value: string | null, staffOnlyTabs = false): DashboardTab {
+  if (staffOnlyTabs) {
+    return value === 'profile' ? 'profile' : 'pivot'
+  }
   if (value === 'scan-out' || value === 'out') return 'scan-out'
   if (value === 'pivot') return 'pivot'
+  if (value === 'inventory' || value === 'inv') return 'inventory'
   if (value === 'profile') return 'profile'
   return 'transactions'
 }
@@ -28,7 +35,15 @@ export function DashboardPage() {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const { user, signOut } = useAuth()
+  const isStaff = user?.role === 'staff'
   const isDesktop = user?.role === 'user-desktop'
+  const {
+    mode: sessionMode,
+    operator,
+    startSession,
+    clearSession,
+  } = useDesktopOperator()
+  const outOperator = sessionMode === 'out' ? operator : null
 
   // Redirect admin directly to admin dashboard
   useEffect(() => {
@@ -38,17 +53,23 @@ export function DashboardPage() {
   }, [user, navigate])
 
   const [activeTab, setActiveTab] = useState<DashboardTab>(() =>
-    parseDashboardTab(searchParams.get('tab'))
+    parseDashboardTab(searchParams.get('tab'), isStaff)
   )
 
   useEffect(() => {
     const tabParam = searchParams.get('tab')
     if (!tabParam) return
-    setActiveTab(parseDashboardTab(tabParam))
+    setActiveTab(parseDashboardTab(tabParam, isStaff))
     const next = new URLSearchParams(searchParams)
     next.delete('tab')
     setSearchParams(next, { replace: true })
-  }, [searchParams, setSearchParams])
+  }, [searchParams, setSearchParams, isStaff])
+
+  useEffect(() => {
+    if (isStaff && activeTab !== 'pivot' && activeTab !== 'profile') {
+      setActiveTab('pivot')
+    }
+  }, [isStaff, activeTab])
 
   // ─── STATE SCAN OUT ───────────────────────────────────────────────
   const [queue, setQueue] = useState<OutScanQueueItem[]>([])
@@ -109,6 +130,7 @@ export function DashboardPage() {
   }, [knownParts])
 
   useEffect(() => {
+    if (isStaff) return
     let isCurrent = true
     getPartsMaster()
       .then((parts) => {
@@ -125,7 +147,7 @@ export function DashboardPage() {
     return () => {
       isCurrent = false
     }
-  }, [])
+  }, [isStaff])
 
   // Stop camera on tab switch
   useEffect(() => {
@@ -316,7 +338,8 @@ export function DashboardPage() {
           part: item.part,
           qty: item.qty,
           unique: item.unique,
-        }))
+        })),
+        isDesktop ? outOperator?.nik : undefined
       )
 
       for (const result of results) {
@@ -346,6 +369,10 @@ export function DashboardPage() {
           'success',
           `${succeededKeys.size} item${succeededKeys.size === 1 ? '' : 's'} submitted!`
         )
+        if (isDesktop) {
+          submittedKeysRef.current.clear()
+          clearSession()
+        }
       }
     } catch (err: unknown) {
       playErrorTone()
@@ -375,7 +402,7 @@ export function DashboardPage() {
         }`}
     >
       {/* Hidden input keeps the hardware wedge scanner connected (regular users) */}
-      {!isDesktop && (
+      {!isDesktop && !isStaff && (
         <input
           ref={scanInputRef}
           type="text"
@@ -453,7 +480,7 @@ export function DashboardPage() {
 
       {/* ─── Main Content ─── */}
       <main
-        className={`flex-1 w-full ${activeTab === 'pivot'
+        className={`flex-1 w-full ${activeTab === 'pivot' || activeTab === 'inventory'
           ? 'min-h-0 overflow-hidden flex pb-[60px]'
           : activeTab === 'scan-out'
             ? 'flex flex-col gap-4 pb-44 px-4 py-5 max-w-lg mx-auto'
@@ -473,9 +500,18 @@ export function DashboardPage() {
         )}
 
         {/* ============================================================== */}
+        {/* INVENTORY (USER-DESKTOP ONLY)                                  */}
+        {/* ============================================================== */}
+        {isDesktop && activeTab === 'inventory' && (
+          <div className="flex h-full w-full min-h-0 animate-fadeIn">
+            <InventoryPage embedded />
+          </div>
+        )}
+
+        {/* ============================================================== */}
         {/* TRANSACTIONS (DEFAULT LANDING PAGE)                            */}
         {/* ============================================================== */}
-        {activeTab === 'transactions' && (
+        {!isStaff && activeTab === 'transactions' && (
           <div className="flex flex-col gap-4 w-full animate-fadeIn my-auto">
             {/* Hand scanner directive input (PC role only) */}
             {isDesktop && (
@@ -553,7 +589,7 @@ export function DashboardPage() {
         {/* ============================================================== */}
         {/* SCAN OUT (SCROLLABLE & CAMERA AT BOTTOM LIKE IN)               */}
         {/* ============================================================== */}
-        {activeTab === 'scan-out' && (
+        {!isStaff && activeTab === 'scan-out' && (
           <div className="flex flex-col gap-4 animate-fadeIn">
             {/* Live Scanned Items Queue */}
             <section aria-label="Scan OUT Queue" className="flex flex-col gap-3">
@@ -728,14 +764,14 @@ export function DashboardPage() {
       </main>
 
       {/* Fixed Bottom Actions for Scan OUT tab */}
-      {activeTab === 'scan-out' && (
+      {!isStaff && activeTab === 'scan-out' && (
         <div className="fixed bottom-14 inset-x-0 bg-white/95 backdrop-blur-sm border-t border-[#E2E8F0] px-4 py-2.5 z-30 flex flex-col gap-2">
           {isDesktop ? (
             /* Hand scanner bar (user-desktop) */
             <ScanInputBar
               onScan={processScanCode}
               placeholder="Scan item QR…"
-              disabled={isSubmitting || isLogoutModalOpen}
+              disabled={isSubmitting || isLogoutModalOpen || !outOperator}
             />
           ) : (
             /* Camera Button at Bottom (regular users) */
@@ -772,42 +808,48 @@ export function DashboardPage() {
         aria-label="Main Navigation"
         className="fixed bottom-0 inset-x-0 bg-white border-t border-[#E2E8F0] z-30 px-2 py-1.5 shrink-0"
       >
-        <div className="grid grid-cols-4 gap-1 max-w-lg mx-auto">
-          {/* Tab 1: Transactions */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('transactions')}
-            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 'transactions'
-              ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
-              : 'text-[#475569] hover:bg-[#F8FAFC]'
-              }`}
-          >
-            <span
-              className="material-symbols-outlined text-[20px]"
-              style={{ fontVariationSettings: activeTab === 'transactions' ? "'FILL' 1" : "'FILL' 0" }}
-            >
-              dashboard
-            </span>
-            <span className="text-[11px] font-semibold">Transactions</span>
-          </button>
+        <div
+          className={`grid ${isStaff ? 'grid-cols-2 max-w-lg' : isDesktop ? 'grid-cols-5 max-w-2xl' : 'grid-cols-4 max-w-lg'} gap-1 mx-auto`}
+        >
+          {!isStaff && (
+            <>
+              {/* Tab 1: Transactions */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('transactions')}
+                className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 'transactions'
+                  ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
+                  : 'text-[#475569] hover:bg-[#F8FAFC]'
+                  }`}
+              >
+                <span
+                  className="material-symbols-outlined text-[20px]"
+                  style={{ fontVariationSettings: activeTab === 'transactions' ? "'FILL' 1" : "'FILL' 0" }}
+                >
+                  dashboard
+                </span>
+                <span className="text-[11px] font-semibold">Transactions</span>
+              </button>
 
-          {/* Tab 2: Scan OUT */}
-          <button
-            type="button"
-            onClick={() => setActiveTab('scan-out')}
-            className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 'scan-out'
-              ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
-              : 'text-[#475569] hover:bg-[#F8FAFC]'
-              }`}
-          >
-            <span
-              className="material-symbols-outlined text-[20px]"
-              style={{ fontVariationSettings: activeTab === 'scan-out' ? "'FILL' 1" : "'FILL' 0" }}
-            >
-              barcode_scanner
-            </span>
-            <span className="text-[11px] font-semibold">Scan OUT</span>
-          </button>
+              {/* Tab 2: Scan OUT */}
+              <button
+                type="button"
+                onClick={() => setActiveTab('scan-out')}
+                className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 'scan-out'
+                  ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
+                  : 'text-[#475569] hover:bg-[#F8FAFC]'
+                  }`}
+              >
+                <span
+                  className="material-symbols-outlined text-[20px]"
+                  style={{ fontVariationSettings: activeTab === 'scan-out' ? "'FILL' 1" : "'FILL' 0" }}
+                >
+                  barcode_scanner
+                </span>
+                <span className="text-[11px] font-semibold">Scan OUT</span>
+              </button>
+            </>
+          )}
 
           {/* Tab 3: Pivot */}
           <button
@@ -827,7 +869,27 @@ export function DashboardPage() {
             <span className="text-[11px] font-semibold">Pivot</span>
           </button>
 
-          {/* Tab 4: Profile */}
+          {/* Tab 4: Inventory (user-desktop only) */}
+          {isDesktop && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('inventory')}
+              className={`min-h-[48px] rounded-lg flex flex-col items-center justify-center gap-0.5 py-1.5 transition ${activeTab === 'inventory'
+                ? 'bg-[#DBEAFE]/60 text-[#1E3A8A]'
+                : 'text-[#475569] hover:bg-[#F8FAFC]'
+                }`}
+            >
+              <span
+                className="material-symbols-outlined text-[20px]"
+                style={{ fontVariationSettings: activeTab === 'inventory' ? "'FILL' 1" : "'FILL' 0" }}
+              >
+                inventory_2
+              </span>
+              <span className="text-[11px] font-semibold">Inventory</span>
+            </button>
+          )}
+
+          {/* Tab 5: Profile */}
           <button
             type="button"
             onClick={() => setActiveTab('profile')}
@@ -846,6 +908,23 @@ export function DashboardPage() {
           </button>
         </div>
       </nav>
+
+      {isDesktop && activeTab === 'scan-out' && (
+        <DesktopOperatorPopup
+          active
+          mode="out"
+          operator={outOperator}
+          items={queue.map((item) => ({ id: item.key, part: item.part, qty: item.qty }))}
+          isSubmitting={isSubmitting}
+          onVerified={(op) => startSession('out', op)}
+          onCancelGate={() => setActiveTab('transactions')}
+          onCloseSession={() => {
+            clearSession()
+            setQueue([])
+          }}
+          onSubmit={() => void submitOutQueue()}
+        />
+      )}
 
       {/* ─── Logout Confirmation Modal ─── */}
       {isLogoutModalOpen && (

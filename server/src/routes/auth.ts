@@ -15,6 +15,7 @@ import {
   authUser,
   requireAuth,
   requireRole,
+  requireTransactionAccess,
 } from '../auth/middleware.js'
 import {
   createRefreshToken,
@@ -62,6 +63,10 @@ const changePasswordSchema = z.object({
 
 const resetPasswordSchema = z.object({
   password: z.string().min(6, 'Password minimal 6 karakter'),
+})
+
+const verifyOperatorSchema = z.object({
+  nik: z.string().trim().min(1, 'NIK wajib diisi'),
 })
 
 const createUserSchema = z.object({
@@ -129,6 +134,35 @@ async function issueSession(
 }
 
 export async function authRoutes(app: FastifyInstance): Promise<void> {
+  const signupAttempts = new Map<string, number[]>()
+
+  const checkSignupRateLimit = (ip: string): void => {
+    const now = Date.now()
+    const windowMs = config.signupWindowMinutes * 60_000
+    const cutoff = now - windowMs
+
+    if (signupAttempts.size > 1000) {
+      for (const [key, entries] of signupAttempts) {
+        const recent = entries.filter((ts) => ts > cutoff)
+        if (recent.length === 0) signupAttempts.delete(key)
+        else signupAttempts.set(key, recent)
+      }
+    }
+
+    const recent = (signupAttempts.get(ip) ?? []).filter((ts) => ts > cutoff)
+    if (recent.length >= config.signupMaxAttempts) {
+      signupAttempts.set(ip, recent)
+      throw new ApiError(
+        429,
+        'Terlalu banyak percobaan pendaftaran. Coba lagi beberapa menit lagi.',
+        'RATE_LIMITED'
+      )
+    }
+
+    recent.push(now)
+    signupAttempts.set(ip, recent)
+  }
+
   app.post('/api/auth/login', async (request, reply) => {
     const body = loginSchema.parse(request.body)
     const nik = normalizeNik(body.nik)
@@ -167,6 +201,7 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
   })
 
   app.post('/api/auth/signup', async (request, reply) => {
+    checkSignupRateLimit(request.ip)
     const body = signupSchema.parse(request.body)
     const nik = normalizeNik(body.nik)
     if (!/^[a-z0-9]+$/i.test(nik)) {
@@ -274,6 +309,34 @@ export async function authRoutes(app: FastifyInstance): Promise<void> {
       )
 
       return reply.code(204).send()
+    }
+  )
+
+  app.post(
+    '/api/auth/verify-operator',
+    { preHandler: requireTransactionAccess },
+    async (request) => {
+      const body = verifyOperatorSchema.parse(request.body)
+      const nik = normalizeNik(body.nik)
+      if (!/^[a-z0-9]+$/i.test(nik)) {
+        throw new ApiError(400, 'NIK may only contain letters and numbers.')
+      }
+
+      const credentials = await getCredentials(nik)
+      if (!credentials) {
+        throw new ApiError(404, 'NIK tidak ditemukan.', 'OPERATOR_NOT_FOUND')
+      }
+      if (!credentials.approved) {
+        throw new ApiError(403, 'Akun NIK belum disetujui.', 'OPERATOR_NOT_APPROVED')
+      }
+
+      return {
+        operator: {
+          id: credentials.user_id,
+          nik: credentials.nik.toUpperCase(),
+          name: credentials.name,
+        },
+      }
     }
   )
 

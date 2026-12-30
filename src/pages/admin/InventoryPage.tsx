@@ -16,6 +16,9 @@ import {
 } from '../../lib/api'
 import { exportInventoryToExcel, type InventoryExportRow } from '../../lib/exportExcel'
 import { useVirtualRows } from '../../hooks/useVirtualRows'
+import { useAuth } from '../../contexts/AuthContext'
+import { useDesktopOperator } from '../../contexts/DesktopOperatorContext'
+import { DesktopOperatorPopup } from '../../components/DesktopOperatorPopup'
 
 type ColumnKey = 'locator' | 'part' | 'description' | 'qty'
 
@@ -97,7 +100,22 @@ function renderInventoryCell(column: ColumnKey, row: InventoryGroupedRow) {
   }
 }
 
-export function InventoryPage() {
+export interface InventoryPageProps {
+  embedded?: boolean
+}
+
+export function InventoryPage({ embedded = false }: InventoryPageProps = {}) {
+  const { user } = useAuth()
+  const isDesktop = user?.role === 'user-desktop'
+  const {
+    mode: sessionMode,
+    operator,
+    startSession,
+    clearSession,
+  } = useDesktopOperator()
+  const throwOperator = sessionMode === 'throw' ? operator : null
+  const [isThrowGateOpen, setIsThrowGateOpen] = useState(false)
+
   const [rows, setRows] = useState<InventoryGroupedRow[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -322,6 +340,10 @@ export function InventoryPage() {
   }
 
   const openThrowModal = () => {
+    if (isDesktop && !throwOperator) {
+      setIsThrowGateOpen(true)
+      return
+    }
     setThrowReason('')
     setIsThrowModalOpen(true)
   }
@@ -345,13 +367,18 @@ export function InventoryPage() {
     const count = ids.length
     setIsSubmitting(true)
     try {
-      await bulkMarkItemsThrow(ids, reason)
+      await bulkMarkItemsThrow(
+        ids,
+        reason,
+        isDesktop ? throwOperator?.nik : undefined
+      )
       setSelectedIds(new Set())
       setGlobalSearch('')
       setDebouncedSearch('')
       setFilters({})
       setFacetValues({})
       closeThrowModal()
+      if (isDesktop) clearSession()
       await Promise.all([loadData({ q: '', filters: {} }), loadTotals()])
       setToast({ kind: 'success', text: `THROW completed for ${count} item(s).` })
     } catch (err) {
@@ -392,13 +419,15 @@ export function InventoryPage() {
   )
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-slate-50 text-slate-900">
+    <div className="flex h-full w-full min-h-0 flex-col bg-slate-50 text-slate-900">
       <header className="shrink-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3 shadow-xs">
         <div className="flex shrink-0 items-center gap-3">
           <h2 className="text-xl font-semibold text-slate-900">Inventory (INV)</h2>
-          <span className="rounded bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A]">
-            ADMIN
-          </span>
+          {!embedded && (
+            <span className="rounded bg-blue-100 px-2.5 py-0.5 text-[11px] font-bold text-[#1E3A8A]">
+              ADMIN
+            </span>
+          )}
         </div>
 
         <div className="flex flex-1 flex-wrap items-center justify-end gap-2.5">
@@ -868,6 +897,31 @@ export function InventoryPage() {
             </div>
           </div>
         </div>
+      )}
+      {isDesktop && (isThrowGateOpen || Boolean(throwOperator)) && (
+        <DesktopOperatorPopup
+          active
+          mode="throw"
+          operator={throwOperator}
+          items={selectedRows.map((row) => ({ id: row.id, part: row.part, qty: row.qty }))}
+          isSubmitting={isSubmitting}
+          submitDisabled={selectedRows.length === 0}
+          onVerified={(op) => {
+            startSession('throw', op)
+            setIsThrowGateOpen(false)
+            setThrowReason('')
+            setIsThrowModalOpen(true)
+          }}
+          onCancelGate={() => setIsThrowGateOpen(false)}
+          onCloseSession={() => {
+            clearSession()
+            setIsThrowModalOpen(false)
+          }}
+          onSubmit={() => {
+            if (isThrowModalOpen) void confirmThrow()
+            else openThrowModal()
+          }}
+        />
       )}
     </div>
   )

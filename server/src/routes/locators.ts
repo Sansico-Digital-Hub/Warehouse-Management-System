@@ -2,7 +2,12 @@ import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { ApiError } from '../errors.js'
 import { withUser } from '../db.js'
-import { authUser, requireAdmin, requireOperational } from '../auth/middleware.js'
+import {
+  authUser,
+  requireAdmin,
+  requireOperational,
+  requireTransactionAccess,
+} from '../auth/middleware.js'
 
 const idParams = z.object({ id: z.string().uuid() })
 const codeParams = z.object({ code: z.string().min(1) })
@@ -98,7 +103,7 @@ export async function locatorRoutes(app: FastifyInstance): Promise<void> {
     return rows[0]
   })
 
-  app.post('/api/locators', { preHandler: requireOperational }, async (request) => {
+  app.post('/api/locators', { preHandler: requireTransactionAccess }, async (request) => {
     const body = createBody.parse(request.body)
     const user = authUser(request)
     const { rows } = await withUser(user.id, async (client) => {
@@ -122,7 +127,7 @@ export async function locatorRoutes(app: FastifyInstance): Promise<void> {
     return rows[0]
   })
 
-  app.patch('/api/locators/:id', { preHandler: requireOperational }, async (request) => {
+  app.patch('/api/locators/:id', { preHandler: requireTransactionAccess }, async (request) => {
     const params = idParams.parse(request.params)
     const body = updateBody.parse(request.body)
     const user = authUser(request)
@@ -140,7 +145,7 @@ export async function locatorRoutes(app: FastifyInstance): Promise<void> {
     return rows[0]
   })
 
-  app.delete('/api/locators/:id', { preHandler: requireOperational }, async (request, reply) => {
+  app.delete('/api/locators/:id', { preHandler: requireTransactionAccess }, async (request, reply) => {
     const params = idParams.parse(request.params)
     const user = authUser(request)
     await withUser(user.id, (client) =>
@@ -154,7 +159,7 @@ export async function locatorRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send()
   })
 
-  app.post('/api/locators/:id/restore', { preHandler: requireOperational }, async (request, reply) => {
+  app.post('/api/locators/:id/restore', { preHandler: requireTransactionAccess }, async (request, reply) => {
     const params = idParams.parse(request.params)
     const user = authUser(request)
     await withUser(user.id, (client) =>

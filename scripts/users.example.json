@@ -1,0 +1,13 @@
+[
+  {
+    "name": "Example Admin",
+    "nik": "ADM001",
+    "role": "admin"
+  },
+  {
+    "name": "Example Staff",
+    "nik": "STF001",
+    "role": "user"
+  }
+]
+

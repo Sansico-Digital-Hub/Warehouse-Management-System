@@ -41,7 +41,7 @@ if (!superAdminPassword || !password) {
 const usersPath = path.resolve(process.cwd(), process.argv[2] || 'users.json')
 if (!fs.existsSync(usersPath)) {
   console.error(`File ${usersPath} tidak ditemukan.`)
-  console.error('Salin scripts/users.json menjadi users.json lalu isi datanya.')
+  console.error('Salin scripts/users.example.json menjadi users.json lalu isi datanya.')
   process.exit(1)
 }
 

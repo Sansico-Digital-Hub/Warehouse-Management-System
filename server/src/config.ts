@@ -26,6 +26,26 @@ function parseOrigins(raw: string | undefined): string[] {
     .filter(Boolean)
 }
 
+function parseTrustProxy(
+  raw: string | undefined
+): boolean | string | string[] | ((address: string, hop: number) => boolean) {
+  const trimmed = raw?.trim()
+  if (!trimmed) return 'loopback, linklocal, uniquelocal'
+  if (trimmed === 'true') return true
+  if (trimmed === 'false') return false
+  if (/^\d+$/.test(trimmed)) {
+    const maxHops = Number(trimmed)
+    return (_address: string, hop: number) => hop <= maxHops
+  }
+  if (trimmed.includes(',')) {
+    return trimmed
+      .split(',')
+      .map((entry) => entry.trim())
+      .filter(Boolean)
+  }
+  return trimmed
+}
+
 export const config = {
   nodeEnv,
   isProduction,
@@ -38,5 +58,8 @@ export const config = {
   cookieSecure: (process.env.COOKIE_SECURE ?? String(isProduction)) === 'true',
   loginWindowMinutes: Number(process.env.LOGIN_WINDOW_MINUTES ?? 15),
   loginMaxFailures: Number(process.env.LOGIN_MAX_FAILURES ?? 10),
+  signupWindowMinutes: Number(process.env.SIGNUP_WINDOW_MINUTES ?? 15),
+  signupMaxAttempts: Number(process.env.SIGNUP_MAX_ATTEMPTS ?? 10),
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   allowedOrigins: parseOrigins(process.env.CORS_ALLOWED_ORIGINS),
 }

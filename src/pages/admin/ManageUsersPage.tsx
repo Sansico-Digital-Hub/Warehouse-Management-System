@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useState, type MouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type MouseEvent } from 'react'
 import {
+  adminCreateUser,
   adminDeleteUser,
   adminSetCompCode,
   adminSetUser,
@@ -57,6 +58,14 @@ export function ManageUsersPage() {
   const [usersToDelete, setUsersToDelete] = useState<Profile[] | null>(null)
   const [isDeleting, setIsDeleting] = useState(false)
 
+  const [isAddModalOpen, setIsAddModalOpen] = useState(false)
+  const [newUsername, setNewUsername] = useState('')
+  const [newNik, setNewNik] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [isCreating, setIsCreating] = useState(false)
+  const [addError, setAddError] = useState<string | null>(null)
+
   const showSuccess = (msg: string) => {
     setSuccessNotice(msg)
     window.setTimeout(() => setSuccessNotice(null), 4000)
@@ -99,8 +108,15 @@ export function ManageUsersPage() {
     [profiles, selectedIds]
   )
 
+  const isProtectedRow = useCallback(
+    (row: Profile) => !user?.isSuperAdmin && row.role === 'super-admin',
+    [user?.isSuperAdmin]
+  )
+
   useEffect(() => {
-    const visible = new Set(filteredProfiles.map((row) => row.id))
+    const visible = new Set(
+      filteredProfiles.filter((row) => !isProtectedRow(row)).map((row) => row.id)
+    )
     setSelectedIds((prev) => {
       const next = prev.filter((id) => visible.has(id) && id !== user?.id)
       return next.length === prev.length ? prev : next
@@ -108,7 +124,7 @@ export function ManageUsersPage() {
     if (selectionAnchorId && (!visible.has(selectionAnchorId) || selectionAnchorId === user?.id)) {
       setSelectionAnchorId(null)
     }
-  }, [filteredProfiles, selectionAnchorId, user?.id])
+  }, [filteredProfiles, selectionAnchorId, user?.id, isProtectedRow])
 
   const resetFilters = () => {
     setGlobalSearch('')
@@ -117,7 +133,7 @@ export function ManageUsersPage() {
   }
 
   const handleRowClick = (event: MouseEvent<HTMLTableRowElement>, row: Profile) => {
-    if (row.id === user?.id) return
+    if (row.id === user?.id || isProtectedRow(row)) return
 
     if (event.shiftKey && selectionAnchorId) {
       const start = filteredProfiles.findIndex((entry) => entry.id === selectionAnchorId)
@@ -127,8 +143,8 @@ export function ManageUsersPage() {
         setSelectedIds(
           filteredProfiles
             .slice(from, to + 1)
+            .filter((entry) => entry.id !== user?.id && !isProtectedRow(entry))
             .map((entry) => entry.id)
-            .filter((id) => id !== user?.id)
         )
         return
       }
@@ -249,6 +265,60 @@ export function ManageUsersPage() {
     }
   }
 
+  const openAddModal = () => {
+    setNewUsername('')
+    setNewNik('')
+    setNewPassword('')
+    setShowNewPassword(false)
+    setAddError(null)
+    setIsAddModalOpen(true)
+  }
+
+  const closeAddModal = () => {
+    if (isCreating) return
+    setIsAddModalOpen(false)
+    setAddError(null)
+  }
+
+  const handleCreateUser = async (event: FormEvent) => {
+    event.preventDefault()
+    if (isCreating) return
+
+    const name = newUsername.trim()
+    const nik = newNik.trim().replace(/\s+/g, '')
+    const password = newPassword
+
+    if (!name || !nik || !password) {
+      setAddError('All fields are required')
+      return
+    }
+    if (!/^[a-z0-9]+$/i.test(nik)) {
+      setAddError('NIK may only contain letters and numbers')
+      return
+    }
+    if (password.length < 6) {
+      setAddError('Password must be at least 6 characters')
+      return
+    }
+
+    setIsCreating(true)
+    setAddError(null)
+    try {
+      await adminCreateUser({ name, nik, password, role: 'staff' })
+      setIsAddModalOpen(false)
+      setNewUsername('')
+      setNewNik('')
+      setNewPassword('')
+      setShowNewPassword(false)
+      showSuccess(`Account ${name} (${nik}) has been created.`)
+      await load()
+    } catch (err) {
+      setAddError(err instanceof Error ? err.message : 'Failed to create user')
+    } finally {
+      setIsCreating(false)
+    }
+  }
+
   const confirmDelete = async () => {
     if (!usersToDelete?.length) return
     const targets = usersToDelete
@@ -299,6 +369,14 @@ export function ManageUsersPage() {
               className="h-12 w-full rounded-md border border-slate-300 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#1E3A8A]"
             />
           </div>
+          <button
+            type="button"
+            onClick={openAddModal}
+            className="flex h-12 shrink-0 items-center gap-2 rounded-md bg-[#1E3A8A] px-4 text-sm font-semibold text-white hover:bg-blue-700"
+          >
+            <span className="material-symbols-outlined text-lg">person_add</span>
+            <span>Add User</span>
+          </button>
           <button
             type="button"
             onClick={resetFilters}
@@ -402,6 +480,7 @@ export function ManageUsersPage() {
                 ) : (
                   filteredProfiles.map((row) => {
                     const isSelf = row.id === user?.id
+                    const protectedRow = isProtectedRow(row)
                     const isSelected = selectedIds.includes(row.id)
                     const busy = busyId === row.id
                     const compCodeEligible =
@@ -413,7 +492,7 @@ export function ManageUsersPage() {
                         onClick={(event) => handleRowClick(event, row)}
                         aria-selected={isSelected}
                         className={`h-9 select-none ${
-                          isSelf ? 'cursor-default' : 'cursor-pointer'
+                          isSelf || protectedRow ? 'cursor-default' : 'cursor-pointer'
                         } ${
                           isSelected
                             ? 'bg-blue-100'
@@ -431,7 +510,7 @@ export function ManageUsersPage() {
                         <td className="border-r border-slate-200 px-2.5 py-1 text-left whitespace-nowrap">
                           <select
                             value={row.role}
-                            disabled={busy || isSelf}
+                            disabled={busy || isSelf || protectedRow}
                             onClick={(event) => event.stopPropagation()}
                             onChange={(event) =>
                               void update(row, row.approved, event.target.value as UserRole)
@@ -439,7 +518,11 @@ export function ManageUsersPage() {
                             className={`cursor-pointer rounded-lg border px-2 py-1 text-xs font-bold uppercase disabled:cursor-not-allowed disabled:opacity-50 ${roleSelectClass(row.role)}`}
                           >
                             {ROLE_OPTIONS.map((option) => (
-                              <option key={option.value} value={option.value}>
+                              <option
+                                key={option.value}
+                                value={option.value}
+                                disabled={option.value === 'super-admin' && !user?.isSuperAdmin}
+                              >
                                 {option.label}
                               </option>
                             ))}
@@ -495,6 +578,8 @@ export function ManageUsersPage() {
                         <td className="px-2.5 py-1 text-left whitespace-nowrap">
                           {isSelf ? (
                             <span className="text-xs text-slate-400">Your account</span>
+                          ) : protectedRow ? (
+                            <span className="text-xs text-slate-400">Super-Admin only</span>
                           ) : (
                             <button
                               type="button"
@@ -603,6 +688,113 @@ export function ManageUsersPage() {
             </div>
           </div>
         </>
+      )}
+
+      {isAddModalOpen && (
+        <div className="fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 animate-fade-in">
+          <div className="bg-white border border-border rounded-3xl max-w-sm w-full p-6 shadow-2xl flex flex-col gap-4 animate-pop-in">
+            <h3 className="font-bold text-base text-ink">Add User</h3>
+
+            {addError && (
+              <div className="flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-xs font-semibold text-red-700">
+                <span className="material-symbols-outlined text-base">error</span>
+                <span>{addError}</span>
+              </div>
+            )}
+
+            <form onSubmit={(event) => void handleCreateUser(event)} className="flex flex-col gap-3.5">
+              <div>
+                <label
+                  htmlFor="add-user-username"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  Username
+                </label>
+                <input
+                  id="add-user-username"
+                  type="text"
+                  autoComplete="off"
+                  value={newUsername}
+                  onChange={(event) => setNewUsername(event.target.value)}
+                  disabled={isCreating}
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 text-sm font-medium text-slate-900 focus:border-[#1E3A8A] focus:outline-none focus:ring-1 focus:ring-[#1E3A8A] disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="add-user-nik"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  NIK
+                </label>
+                <input
+                  id="add-user-nik"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  value={newNik}
+                  onChange={(event) => setNewNik(event.target.value)}
+                  disabled={isCreating}
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-white px-3.5 font-mono text-sm font-medium text-slate-900 focus:border-[#1E3A8A] focus:outline-none focus:ring-1 focus:ring-[#1E3A8A] disabled:opacity-50"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="add-user-password"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="add-user-password"
+                    type={showNewPassword ? 'text' : 'password'}
+                    autoComplete="new-password"
+                    value={newPassword}
+                    onChange={(event) => setNewPassword(event.target.value)}
+                    disabled={isCreating}
+                    className="h-11 w-full rounded-xl border border-slate-300 bg-white pl-3.5 pr-11 text-sm font-medium text-slate-900 focus:border-[#1E3A8A] focus:outline-none focus:ring-1 focus:ring-[#1E3A8A] disabled:opacity-50"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((prev) => !prev)}
+                    aria-label={showNewPassword ? 'Hide password' : 'Show password'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-900"
+                  >
+                    <span className="material-symbols-outlined text-lg">
+                      {showNewPassword ? 'visibility_off' : 'visibility'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2.5 pt-2">
+                <button
+                  type="button"
+                  disabled={isCreating}
+                  onClick={closeAddModal}
+                  className="min-h-[36px] px-4 bg-slate-100 text-ink rounded-xl text-xs font-bold hover:bg-slate-200 transition disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreating}
+                  className="min-h-[36px] px-4 bg-[#1E3A8A] text-white rounded-xl text-xs font-bold hover:bg-blue-700 transition shadow-sm flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {isCreating && (
+                    <span className="material-symbols-rounded text-xs animate-spin">
+                      progress_activity
+                    </span>
+                  )}
+                  <span>{isCreating ? 'Saving...' : 'Add User'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
       )}
 
       {usersToDelete && (

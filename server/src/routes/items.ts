@@ -1,8 +1,13 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { ApiError, mapPgError } from '../errors.js'
-import { withUser } from '../db.js'
-import { authUser, requireOperational } from '../auth/middleware.js'
+import { withApi, withUser } from '../db.js'
+import {
+  authUser,
+  requireOperational,
+  requireTransactionAccess,
+  type AuthUser,
+} from '../auth/middleware.js'
 
 const idParams = z.object({ id: z.string().uuid() })
 const locatorParams = z.object({ locatorId: z.string().uuid() })
@@ -18,6 +23,7 @@ const bulkDeleteSchema = z.object({ ids: z.array(z.string().uuid()).min(1) })
 const bulkThrowSchema = z.object({
   ids: z.array(z.string().uuid()).min(1).max(1000),
   reason: z.string().trim().min(1),
+  operatorNik: z.string().trim().nullable().optional(),
 })
 
 const findStockQuery = z.object({
@@ -64,11 +70,13 @@ const relocateSchema = z.object({
   toLocatorId: z.string().uuid(),
   qty: z.number().int().positive(),
   note: z.string().trim().nullable().optional(),
+  operatorNik: z.string().trim().nullable().optional(),
 })
 
 const markThrowSchema = z.object({
   itemId: z.string().uuid(),
   note: z.string().trim().nullable().optional(),
+  operatorNik: z.string().trim().nullable().optional(),
 })
 
 const scanItemSchema = z.object({
@@ -77,6 +85,7 @@ const scanItemSchema = z.object({
   qty: z.number().int().positive(),
   mdDate: z.string().nullable().optional(),
   uniqueCode: z.string().trim().nullable().optional(),
+  operatorNik: z.string().trim().nullable().optional(),
 })
 
 const activeUniqueQuery = z.object({ unique: z.string().trim().min(1) })
@@ -137,11 +146,40 @@ const outScanSchema = z.object({
   qty: z.number().int().positive(),
   unique: z.string().trim().nullable().optional(),
   locatorId: z.string().uuid().nullable().optional(),
+  operatorNik: z.string().trim().nullable().optional(),
 })
 
 const outScanBatchSchema = z.object({
   items: z.array(outScanSchema).min(1).max(1000),
+  operatorNik: z.string().trim().nullable().optional(),
 })
+
+async function resolveActorUserId(
+  user: AuthUser,
+  operatorNik?: string | null
+): Promise<string | undefined> {
+  if (user.role !== 'user-desktop') return undefined
+  const raw = operatorNik?.trim()
+  if (!raw) return undefined
+  const nik = raw.replace(/\s+/g, '').toLowerCase()
+  if (!/^[a-z0-9]+$/i.test(nik)) {
+    throw new ApiError(400, 'NIK may only contain letters and numbers.')
+  }
+  const { rows } = await withApi((client) =>
+    client.query<{ user_id: string; approved: boolean }>(
+      'select user_id, approved from public.api_get_credentials($1)',
+      [nik]
+    )
+  )
+  const operator = rows[0]
+  if (!operator) {
+    throw new ApiError(404, 'NIK tidak ditemukan.', 'OPERATOR_NOT_FOUND')
+  }
+  if (!operator.approved) {
+    throw new ApiError(403, 'Akun NIK belum disetujui.', 'OPERATOR_NOT_APPROVED')
+  }
+  return operator.user_id
+}
 
 interface OutScanBatchResult {
   index: number
@@ -505,7 +543,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows.map((row) => String(row.value ?? ''))
   })
 
-  app.patch('/api/items/:id', { preHandler: requireOperational }, async (request) => {
+  app.patch('/api/items/:id', { preHandler: requireTransactionAccess }, async (request) => {
     const params = idParams.parse(request.params)
     const body = updateItemSchema.parse(request.body)
     const user = authUser(request)
@@ -538,7 +576,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows[0]
   })
 
-  app.delete('/api/items/:id', { preHandler: requireOperational }, async (request, reply) => {
+  app.delete('/api/items/:id', { preHandler: requireTransactionAccess }, async (request, reply) => {
     const params = idParams.parse(request.params)
     const user = authUser(request)
     await withUser(user.id, (client) =>
@@ -549,7 +587,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send()
   })
 
-  app.post('/api/items/bulk-delete', { preHandler: requireOperational }, async (request, reply) => {
+  app.post('/api/items/bulk-delete', { preHandler: requireTransactionAccess }, async (request, reply) => {
     const body = bulkDeleteSchema.parse(request.body)
     const user = authUser(request)
     await withUser(user.id, (client) =>
@@ -561,7 +599,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send()
   })
 
-  app.post('/api/items/:id/restore', { preHandler: requireOperational }, async (request, reply) => {
+  app.post('/api/items/:id/restore', { preHandler: requireTransactionAccess }, async (request, reply) => {
     const params = idParams.parse(request.params)
     const user = authUser(request)
     await withUser(user.id, (client) =>
@@ -582,55 +620,72 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows
   })
 
-  app.post('/api/relocations', { preHandler: requireOperational }, async (request, reply) => {
+  app.post('/api/relocations', { preHandler: requireTransactionAccess }, async (request, reply) => {
     const body = relocateSchema.parse(request.body)
     const user = authUser(request)
-    await withUser(user.id, (client) =>
-      client.query('select public.relocate_item($1, $2, $3, $4)', [
-        body.itemId,
-        body.toLocatorId,
-        body.qty,
-        body.note ?? null,
-      ])
+    const actorUserId = await resolveActorUserId(user, body.operatorNik)
+    await withUser(
+      user.id,
+      (client) =>
+        client.query('select public.relocate_item($1, $2, $3, $4)', [
+          body.itemId,
+          body.toLocatorId,
+          body.qty,
+          body.note ?? null,
+        ]),
+      actorUserId
     )
     return reply.code(204).send()
   })
 
-  app.post('/api/items/throw', { preHandler: requireOperational }, async (request) => {
+  app.post('/api/items/throw', { preHandler: requireTransactionAccess }, async (request) => {
     const body = markThrowSchema.parse(request.body)
     const user = authUser(request)
-    const { rows } = await withUser(user.id, (client) =>
-      client.query('select public.mark_item_throw($1, $2) as id', [
-        body.itemId,
-        body.note ?? null,
-      ])
+    const actorUserId = await resolveActorUserId(user, body.operatorNik)
+    const { rows } = await withUser(
+      user.id,
+      (client) =>
+        client.query('select public.mark_item_throw($1, $2) as id', [
+          body.itemId,
+          body.note ?? null,
+        ]),
+      actorUserId
     )
     return rows[0]?.id ?? null
   })
 
-  app.post('/api/items/bulk-throw', { preHandler: requireOperational }, async (request) => {
+  app.post('/api/items/bulk-throw', { preHandler: requireTransactionAccess }, async (request) => {
     const body = bulkThrowSchema.parse(request.body)
     const user = authUser(request)
-    const count = await withUser(user.id, async (client) => {
-      for (const id of body.ids) {
-        await client.query('select public.mark_item_throw($1, $2)', [id, body.reason])
-      }
-      return body.ids.length
-    })
+    const actorUserId = await resolveActorUserId(user, body.operatorNik)
+    const count = await withUser(
+      user.id,
+      async (client) => {
+        for (const id of body.ids) {
+          await client.query('select public.mark_item_throw($1, $2)', [id, body.reason])
+        }
+        return body.ids.length
+      },
+      actorUserId
+    )
     return { count }
   })
 
-  app.post('/api/items/scan', { preHandler: requireOperational }, async (request) => {
+  app.post('/api/items/scan', { preHandler: requireTransactionAccess }, async (request) => {
     const body = scanItemSchema.parse(request.body)
     const user = authUser(request)
-    const { rows } = await withUser(user.id, (client) =>
-      client.query('select * from public.scan_item($1, $2, $3, $4, $5)', [
-        body.locatorId,
-        body.itemName,
-        body.qty,
-        body.mdDate ?? null,
-        body.uniqueCode ?? null,
-      ])
+    const actorUserId = await resolveActorUserId(user, body.operatorNik)
+    const { rows } = await withUser(
+      user.id,
+      (client) =>
+        client.query('select * from public.scan_item($1, $2, $3, $4, $5)', [
+          body.locatorId,
+          body.itemName,
+          body.qty,
+          body.mdDate ?? null,
+          body.uniqueCode ?? null,
+        ]),
+      actorUserId
     )
     return rows[0] ?? null
   })
@@ -1040,7 +1095,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows
   })
 
-  app.post('/api/scan/pending', { preHandler: requireOperational }, async (request) => {
+  app.post('/api/scan/pending', { preHandler: requireTransactionAccess }, async (request) => {
     const body = pendingScanSchema.parse(request.body)
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
@@ -1064,7 +1119,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows[0]?.id ?? null
   })
 
-  app.post('/api/scan/submit', { preHandler: requireOperational }, async (request) => {
+  app.post('/api/scan/submit', { preHandler: requireTransactionAccess }, async (request) => {
     const body = submitScanSchema.parse(request.body)
     const user = authUser(request)
     const { rows } = await withUser(user.id, (client) =>
@@ -1073,35 +1128,43 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows[0]?.id ?? null
   })
 
-  app.post('/api/outbound/scan', { preHandler: requireOperational }, async (request) => {
+  app.post('/api/outbound/scan', { preHandler: requireTransactionAccess }, async (request) => {
     const body = outScanSchema.parse(request.body)
     const user = authUser(request)
-    const { rows } = await withUser(user.id, (client) =>
-      client.query('select public.submit_out_scan($1, $2, $3, $4) as id', [
-        body.part,
-        body.qty,
-        body.unique ?? null,
-        body.locatorId ?? null,
-      ])
+    const actorUserId = await resolveActorUserId(user, body.operatorNik)
+    const { rows } = await withUser(
+      user.id,
+      (client) =>
+        client.query('select public.submit_out_scan($1, $2, $3, $4) as id', [
+          body.part,
+          body.qty,
+          body.unique ?? null,
+          body.locatorId ?? null,
+        ]),
+      actorUserId
     )
     return rows[0]?.id ?? null
   })
 
-  app.post('/api/outbound/scan-batch', { preHandler: requireOperational }, async (request) => {
+  app.post('/api/outbound/scan-batch', { preHandler: requireTransactionAccess }, async (request) => {
     const body = outScanBatchSchema.parse(request.body)
     const user = authUser(request)
+    const actorUserId = await resolveActorUserId(user, body.operatorNik)
     const results: OutScanBatchResult[] = []
 
     for (let index = 0; index < body.items.length; index += 1) {
       const item = body.items[index]
       try {
-        const { rows } = await withUser(user.id, (client) =>
-          client.query('select public.submit_out_scan($1, $2, $3, $4) as id', [
-            item.part,
-            item.qty,
-            item.unique ?? null,
-            item.locatorId ?? null,
-          ])
+        const { rows } = await withUser(
+          user.id,
+          (client) =>
+            client.query('select public.submit_out_scan($1, $2, $3, $4) as id', [
+              item.part,
+              item.qty,
+              item.unique ?? null,
+              item.locatorId ?? null,
+            ]),
+          actorUserId
         )
         results.push({ index, ok: true, id: rows[0]?.id ?? null })
       } catch (error) {

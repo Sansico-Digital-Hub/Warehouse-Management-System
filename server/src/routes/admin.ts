@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import { withApi, withUser } from '../db.js'
+import { ApiError } from '../errors.js'
 import { writeAuditLog } from '../auth/audit.js'
 import { authUser, requireAdmin, requireRole } from '../auth/middleware.js'
 
@@ -38,13 +39,33 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
       const params = idParams.parse(request.params)
       const body = setUserBody.parse(request.body)
       const user = authUser(request)
-      await withUser(user.id, (client) =>
-        client.query('select public.admin_set_user($1, $2, $3)', [
+      if (body.role === 'super-admin' && user.role !== 'super-admin') {
+        throw new ApiError(
+          403,
+          'Hanya super-admin yang dapat menetapkan atau mengubah akun super-admin.',
+          'FORBIDDEN'
+        )
+      }
+      await withUser(user.id, async (client) => {
+        if (user.role !== 'super-admin') {
+          const { rows } = await client.query<{ role: string }>(
+            'select role from public.profiles where id = $1',
+            [params.id]
+          )
+          if (rows[0]?.role === 'super-admin') {
+            throw new ApiError(
+              403,
+              'Hanya super-admin yang dapat menetapkan atau mengubah akun super-admin.',
+              'FORBIDDEN'
+            )
+          }
+        }
+        await client.query('select public.admin_set_user($1, $2, $3)', [
           params.id,
           body.approved,
           body.role,
         ])
-      )
+      })
       await writeAuditLog({
         actorId: user.id,
         action: 'admin_set_user',
@@ -87,9 +108,22 @@ export async function adminRoutes(app: FastifyInstance): Promise<void> {
     async (request, reply) => {
       const params = idParams.parse(request.params)
       const user = authUser(request)
-      await withUser(user.id, (client) =>
-        client.query('select public.admin_delete_user($1)', [params.id])
-      )
+      await withUser(user.id, async (client) => {
+        if (user.role !== 'super-admin') {
+          const { rows } = await client.query<{ role: string }>(
+            'select role from public.profiles where id = $1',
+            [params.id]
+          )
+          if (rows[0]?.role === 'super-admin') {
+            throw new ApiError(
+              403,
+              'Hanya super-admin yang dapat menghapus akun super-admin.',
+              'FORBIDDEN'
+            )
+          }
+        }
+        await client.query('select public.admin_delete_user($1)', [params.id])
+      })
       await writeAuditLog({
         actorId: user.id,
         action: 'admin_delete_user',

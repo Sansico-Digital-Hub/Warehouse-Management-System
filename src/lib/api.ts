@@ -76,6 +76,31 @@ export async function adminDeleteUser(userId: string): Promise<void> {
   await http.delete<void>(`/api/profiles/${userId}`)
 }
 
+export interface VerifiedOperator {
+  id: string
+  nik: string
+  name: string
+}
+
+export async function verifyOperatorNik(nik: string): Promise<VerifiedOperator> {
+  const data = await http.post<{ operator: VerifiedOperator }>('/api/auth/verify-operator', { nik })
+  return data.operator
+}
+
+export async function adminCreateUser(input: {
+  name: string
+  nik: string
+  password: string
+  role?: Profile['role']
+}): Promise<void> {
+  await http.post('/api/admin/users', {
+    name: input.name,
+    nik: input.nik,
+    password: input.password,
+    role: input.role ?? 'staff',
+  })
+}
+
 export async function adminDeleteLocator(locatorId: string): Promise<void> {
   await http.post<void>('/api/admin/locators/delete', { locatorId })
 }
@@ -152,7 +177,8 @@ export async function createItem(
   itemName: string,
   qty: number,
   mdDate: string | null = null,
-  uniqueCode: string | null = null
+  uniqueCode: string | null = null,
+  operatorNik?: string
 ): Promise<Item> {
   return http.post<Item>('/api/items/scan', {
     locatorId,
@@ -160,6 +186,7 @@ export async function createItem(
     qty,
     mdDate,
     uniqueCode,
+    operatorNik: operatorNik ?? null,
   })
 }
 
@@ -314,12 +341,14 @@ export async function relocateItem(params: {
   toLocatorId: string
   qty: number
   note?: string
+  operatorNik?: string
 }): Promise<void> {
   await http.post<void>('/api/relocations', {
     itemId: params.itemId,
     toLocatorId: params.toLocatorId,
     qty: params.qty,
     note: params.note || null,
+    operatorNik: params.operatorNik ?? null,
   })
 }
 
@@ -791,7 +820,11 @@ export async function markItemThrow(itemId: string, note?: string): Promise<stri
   return result ?? ''
 }
 
-export async function bulkMarkItemsThrow(ids: string[], reason: string): Promise<number> {
+export async function bulkMarkItemsThrow(
+  ids: string[],
+  reason: string,
+  operatorNik?: string
+): Promise<number> {
   if (ids.length === 0) return 0
   const CHUNK_SIZE = 1000
   let total = 0
@@ -800,6 +833,7 @@ export async function bulkMarkItemsThrow(ids: string[], reason: string): Promise
     const result = await http.post<{ count: number }>('/api/items/bulk-throw', {
       ids: chunk,
       reason,
+      operatorNik: operatorNik ?? null,
     })
     total += result?.count ?? chunk.length
   }
@@ -1106,12 +1140,13 @@ export interface OutScanBatchResult {
 }
 
 export async function submitOutScanBatch(
-  items: SubmitOutScanInput[]
+  items: SubmitOutScanInput[],
+  operatorNik?: string
 ): Promise<OutScanBatchResult[]> {
   if (items.length === 0) return []
   const result = await http.post<{ results: OutScanBatchResult[] }>(
     '/api/outbound/scan-batch',
-    { items }
+    { items, operatorNik: operatorNik ?? null }
   )
   return result?.results ?? []
 }

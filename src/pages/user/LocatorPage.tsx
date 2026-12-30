@@ -28,6 +28,8 @@ import {
 import { useOnlineStatus } from '../../hooks/useOnlineStatus'
 import { useToday } from '../../hooks/useToday'
 import { useAuth } from '../../contexts/AuthContext'
+import { useDesktopOperator } from '../../contexts/DesktopOperatorContext'
+import { DesktopOperatorPopup } from '../../components/DesktopOperatorPopup'
 import { ScanInputBar } from '../../components/ScanInputBar'
 import { LocatorSwitcher } from '../../components/LocatorSwitcher'
 import { playSuccessBeep, playErrorTone, playDuplicateBuzz } from '../../lib/audio'
@@ -126,6 +128,20 @@ function LocatorPageContent({
   const today = useToday()
   const { user } = useAuth()
   const isDesktop = user?.role === 'user-desktop'
+  const {
+    mode: sessionMode,
+    operator,
+    pendingItems,
+    isSubmitting: isSubmittingPending,
+    submitError,
+    startSession,
+    clearSession,
+    addPendingItem,
+    removePendingItem,
+    submitPendingItems,
+  } = useDesktopOperator()
+  const activeOperator = sessionMode === mode ? operator : null
+  const needsNik = isDesktop && !activeOperator
 
   const [locator, setLocator] = useState<Locator | null>(null)
   const [items, setItems] = useState<Item[]>([])
@@ -233,10 +249,10 @@ function LocatorPageContent({
 
   // Keep input focused for continuous hardware scanning
   useEffect(() => {
-    if (!isCameraActive && !isSwitcherOpen) {
+    if (!isCameraActive && !isSwitcherOpen && !needsNik) {
       scanInputRef.current?.focus()
     }
-  }, [isCameraActive, isSwitcherOpen, items])
+  }, [isCameraActive, isSwitcherOpen, needsNik, items])
 
   const showScanToast = (kind: 'success' | 'duplicate' | 'info', text: string) => {
     if (toastTimerRef.current) clearTimeout(toastTimerRef.current)
@@ -248,7 +264,7 @@ function LocatorPageContent({
 
   // Handle item scan execution
   const processScan = async (rawInput: string) => {
-    if (!id) return
+    if (!id || needsNik) return
     const now = Date.now()
     const trimmed = rawInput.trim()
 
@@ -312,12 +328,43 @@ function LocatorPageContent({
           showScanToast('duplicate', `${uniqueCode} is already in locator ${existing.locatorCode}`)
           return
         }
-        if (usedCapacity + existing.qty > maxCapacity) {
+        const queuedForThisLocator = isDesktop
+          ? pendingItems
+              .filter(
+                (entry) =>
+                  (entry.kind === 'in' && entry.locatorId === id) ||
+                  (entry.kind === 'move' && entry.toLocatorId === id)
+              )
+              .reduce((sum, entry) => sum + entry.qty, 0)
+          : 0
+        if (usedCapacity + queuedForThisLocator + existing.qty > maxCapacity) {
           playErrorTone()
           setScanError({
             raw: trimmed,
             message: 'Target locator is at full capacity',
           })
+          return
+        }
+        if (isDesktop) {
+          if (pendingItems.some((entry) => entry.uniqueCode === uniqueCode)) {
+            playDuplicateBuzz()
+            showScanToast('duplicate', `${uniqueCode} is already in the queue`)
+            return
+          }
+          addPendingItem({
+            id: createRequestId(),
+            kind: 'move',
+            itemId: existing.itemId,
+            fromLocatorCode: existing.locatorCode,
+            toLocatorId: id,
+            toLocatorCode: locator?.code ?? '',
+            part: existing.itemName ?? item_name,
+            qty: existing.qty,
+            uniqueCode,
+          })
+          playSuccessBeep()
+          showScanToast('success', `${existing.itemName ?? item_name} (${existing.qty} pcs) queued [MOVE]`)
+          scanInputRef.current?.focus()
           return
         }
         await relocateItem({
@@ -344,7 +391,17 @@ function LocatorPageContent({
       return
     }
 
-    if (usedCapacity + qty > maxCapacity) {
+    const queuedForThisLocator = isDesktop
+      ? pendingItems
+          .filter(
+            (entry) =>
+              (entry.kind === 'in' && entry.locatorId === id) ||
+              (entry.kind === 'move' && entry.toLocatorId === id)
+          )
+          .reduce((sum, entry) => sum + entry.qty, 0)
+      : 0
+
+    if (usedCapacity + queuedForThisLocator + qty > maxCapacity) {
       playErrorTone()
       setScanError({
         raw: trimmed,
@@ -358,6 +415,29 @@ function LocatorPageContent({
       new Date()
     )
     const mdDate = mdDateValue ? toIsoDate(mdDateValue) : null
+
+    if (isDesktop) {
+      if (pendingItems.some((entry) => entry.uniqueCode === uniqueCode)) {
+        playDuplicateBuzz()
+        showScanToast('duplicate', `${uniqueCode} is already in the queue`)
+        return
+      }
+      addPendingItem({
+        id: createRequestId(),
+        kind: 'in',
+        locatorId: id,
+        locatorCode: locator?.code ?? '',
+        part: item_name,
+        qty,
+        uniqueCode,
+        mdDate,
+        rawDisplay: formatScan(result.value),
+      })
+      playSuccessBeep()
+      showScanToast('success', `${formatScan(result.value)} queued [${modeLabel}]`)
+      scanInputRef.current?.focus()
+      return
+    }
 
     const requestId = createRequestId()
     try {
@@ -826,7 +906,7 @@ function LocatorPageContent({
             <ScanInputBar
               onScan={processScan}
               placeholder={`Scan item QR (${modeLabel})…`}
-              disabled={isSwitcherOpen}
+              disabled={isSwitcherOpen || needsNik}
             />
             <p className="text-center text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
               Hand scanner aktif · {modeLabel} mode
@@ -845,6 +925,33 @@ function LocatorPageContent({
           </div>
         )}
       </footer>
+
+      {isDesktop && (
+        <DesktopOperatorPopup
+          active={isDesktop}
+          mode={mode}
+          operator={activeOperator}
+          items={pendingItems.map((entry) => ({ id: entry.id, part: entry.part, qty: entry.qty }))}
+          isSubmitting={isSubmittingPending}
+          submitError={submitError}
+          canRemoveItems
+          onVerified={(op) => startSession(mode, op)}
+          onCancelGate={() => navigate('/')}
+          onCloseSession={clearSession}
+          onRemoveItem={removePendingItem}
+          onSubmit={() =>
+            void submitPendingItems(async (result) => {
+              await loadData()
+              if (result.submitted > 0 && result.failed === 0) {
+                showScanToast(
+                  'success',
+                  `${result.submitted} item${result.submitted === 1 ? '' : 's'} submitted [${modeLabel}]`
+                )
+              }
+            })
+          }
+        />
+      )}
     </div>
   )
 }

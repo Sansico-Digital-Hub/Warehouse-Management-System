@@ -358,6 +358,10 @@ create index idx_log_entry_in_unique
   on public.log_entry (upper(trim(coalesce(payload ->> 'unique_code', ''))))
   where event_type = 'IN';
 
+create index idx_log_entry_out_unique
+  on public.log_entry (upper(trim(coalesce(payload ->> 'unique_code', ''))))
+  where event_type = 'OUT';
+
 -- ============================================================
 -- HELPER FUNCTIONS & TRIGGERS
 -- ============================================================
@@ -380,6 +384,18 @@ stable
 set search_path = public
 as $$
   select nullif(current_setting('app.current_user_id', true), '')::uuid;
+$$;
+
+create function public.effective_actor_id()
+returns uuid
+language sql
+stable
+set search_path = public
+as $$
+  select coalesce(
+    nullif(current_setting('app.actor_user_id', true), '')::uuid,
+    public.current_user_id()
+  );
 $$;
 
 create function public.current_week_ending()
@@ -533,7 +549,7 @@ set search_path = public
 as $$
 begin
   select p.nik, p.name into new.user_nik, new.user_name
-  from public.profiles p where p.id = public.current_user_id();
+  from public.profiles p where p.id = public.effective_actor_id();
 
   if new.user_nik is null then
     raise exception 'User profile not found. Make sure you are logged in.';
@@ -550,12 +566,12 @@ security definer
 set search_path = public
 as $$
 begin
-  if public.current_user_id() is not null then
+  if public.effective_actor_id() is not null then
     if tg_table_name <> 'scan_pending' then
       select p.nik, p.name into new.user_nik, new.user_name
-      from public.profiles p where p.id = public.current_user_id();
+      from public.profiles p where p.id = public.effective_actor_id();
     end if;
-    new.created_by := public.current_user_id();
+    new.created_by := public.effective_actor_id();
   end if;
   return new;
 end;
@@ -841,6 +857,10 @@ begin
     raise exception 'User not found';
   end if;
 
+  if (role = 'super-admin' or target_role = 'super-admin') and not public.is_super_admin() then
+    raise exception 'Only super-admin can assign or modify super-admin accounts';
+  end if;
+
   if target_role = 'super-admin' and target_ok and (role <> 'super-admin' or approved = false) then
     select count(*) into super_count
     from public.profiles p where p.role = 'super-admin' and p.approved = true;
@@ -935,6 +955,10 @@ begin
 
   if not found then
     raise exception 'User not found in the database';
+  end if;
+
+  if target_role = 'super-admin' and not public.is_super_admin() then
+    raise exception 'Only super-admin can delete super-admin accounts';
   end if;
 
   if target_role = 'super-admin' and target_ok then
@@ -1240,6 +1264,9 @@ declare
   v_result     public.items%rowtype;
   v_used       integer;
   v_unique     text := upper(trim(coalesce(p_unique, '')));
+  v_actor_id   uuid := public.effective_actor_id();
+  v_user_nik   text;
+  v_user_name  text;
 begin
   if not public.is_approved() then
     raise exception 'Access denied: account not approved';
@@ -1248,6 +1275,9 @@ begin
   if p_qty is null or p_qty <= 0 then
     raise exception 'Scan quantity must be greater than zero';
   end if;
+
+  select p.nik, p.name into v_user_nik, v_user_name
+  from public.profiles p where p.id = v_actor_id;
 
   select * into v_to_locator
   from public.locators
@@ -1281,6 +1311,8 @@ begin
   if found then
     update public.items
     set qty = v_existing.qty + p_qty,
+        user_nik = coalesce(v_user_nik, user_nik),
+        user_name = coalesce(v_user_name, user_name),
         updated_at = now()
     where id = v_existing.id
     returning * into v_result;
@@ -1302,10 +1334,12 @@ begin
       'part', p_item_name,
       'qty', p_qty,
       'unique_code', nullif(v_unique, ''),
-      'locator', v_to_locator.code
+      'locator', v_to_locator.code,
+      'user_nik', v_user_nik,
+      'user_name', v_user_name
     ),
     now(),
-    public.current_user_id()
+    v_actor_id
   );
 
   return v_result;
@@ -1339,7 +1373,7 @@ begin
   end if;
 
   select p.nik, p.name into v_user_nik, v_user_name
-  from public.profiles p where p.id = public.current_user_id();
+  from public.profiles p where p.id = public.effective_actor_id();
 
   select * into v_to_locator
   from public.locators
@@ -1398,16 +1432,20 @@ begin
       'qty', p_qty,
       'unique_code', v_item.unique_id,
       'locator', v_from_code,
-      'to_locator', v_to_locator.code
+      'to_locator', v_to_locator.code,
+      'user_nik', v_user_nik,
+      'user_name', v_user_name
     ),
     now(),
-    public.current_user_id()
+    public.effective_actor_id()
   );
 
   if p_qty = v_item.qty then
     update public.items
     set locator_id = p_to_locator_id,
         keterangan = v_move_note,
+        user_nik = coalesce(v_user_nik, user_nik),
+        user_name = coalesce(v_user_name, user_name),
         updated_at = now()
     where id = v_item.id;
   else
@@ -1428,6 +1466,8 @@ begin
       update public.items
       set qty = v_dest_item.qty + p_qty,
           keterangan = v_move_note,
+          user_nik = coalesce(v_user_nik, user_nik),
+          user_name = coalesce(v_user_name, user_name),
           updated_at = now()
       where id = v_dest_item.id;
     else
@@ -1729,13 +1769,16 @@ begin
     raise exception 'Scan quantity must be greater than zero';
   end if;
 
-  if v_unique <> '' and exists (
-    select 1
-    from public.log_entry le
-    where le.event_type = 'OUT'
-      and upper(coalesce(le.payload ->> 'unique_code', '')) = v_unique
-  ) then
-    raise exception 'Unique % has already been scanned OUT', v_unique;
+  if v_unique <> '' then
+    perform pg_advisory_xact_lock(hashtext('submit_out_scan:' || v_unique));
+    if exists (
+      select 1
+      from public.log_entry le
+      where le.event_type = 'OUT'
+        and upper(trim(coalesce(le.payload ->> 'unique_code', ''))) = v_unique
+    ) then
+      raise exception 'Unique % has already been scanned OUT', v_unique;
+    end if;
   end if;
 
   if v_locator_id is null and v_unique <> '' then
@@ -1800,7 +1843,7 @@ begin
 
   select p.nik, p.name into v_user_nik, v_user_name
   from public.profiles p
-  where p.id = public.current_user_id();
+  where p.id = public.effective_actor_id();
 
   if v_user_nik is null then
     raise exception 'User profile not found';
@@ -1829,6 +1872,8 @@ begin
           dispatched_by = v_user_nik,
           dispatch_note = 'OUT',
           keterangan = 'OUT',
+          user_nik = coalesce(v_user_nik, user_nik),
+          user_name = coalesce(v_user_name, user_name),
           updated_at = now()
       where id = v_item.id;
 
@@ -1837,6 +1882,8 @@ begin
       update public.items
       set qty = v_item.qty - v_remaining,
           keterangan = 'OUT',
+          user_nik = coalesce(v_user_nik, user_nik),
+          user_name = coalesce(v_user_name, user_name),
           updated_at = now()
       where id = v_item.id;
 
@@ -1852,7 +1899,7 @@ begin
   insert into public.trx_current (
     part, qty, unique_code, locator, mode, occurred_at, created_by
   ) values (
-    v_part, p_qty, nullif(v_unique, ''), v_locator, 'OUT', v_occurred, public.current_user_id()
+    v_part, p_qty, nullif(v_unique, ''), v_locator, 'OUT', v_occurred, public.effective_actor_id()
   )
   returning id into v_trx_id;
 
@@ -1866,10 +1913,12 @@ begin
       'part', v_part,
       'qty', p_qty,
       'unique_code', nullif(v_unique, ''),
-      'locator', v_locator
+      'locator', v_locator,
+      'user_nik', v_user_nik,
+      'user_name', v_user_name
     ),
     v_occurred,
-    public.current_user_id()
+    public.effective_actor_id()
   );
 
   return v_trx_id;
@@ -1891,12 +1940,18 @@ declare
   v_user_nik  text;
   v_user_name text;
 begin
-  if not public.is_admin() then
-    raise exception 'Only admins can perform THROW';
+  if not exists (
+    select 1
+    from public.profiles p
+    where p.id = public.current_user_id()
+      and p.approved = true
+      and p.role in ('user-desktop', 'admin', 'super-admin')
+  ) then
+    raise exception 'Only user-desktop and admins can perform THROW';
   end if;
 
   select p.nik, p.name into v_user_nik, v_user_name
-  from public.profiles p where p.id = public.current_user_id();
+  from public.profiles p where p.id = public.effective_actor_id();
 
   select * into v_item
   from public.items
@@ -1927,7 +1982,7 @@ begin
     part, qty, unique_code, locator, mode, occurred_at, created_by
   )
   values (
-    v_item.item_name, v_item.qty, v_item.unique_id, 'THROW', 'THROW', now(), public.current_user_id()
+    v_item.item_name, v_item.qty, v_item.unique_id, 'THROW', 'THROW', now(), public.effective_actor_id()
   )
   returning id into v_trx_id;
 
@@ -1948,7 +2003,7 @@ begin
       'user_name', v_user_name
     ),
     now(),
-    public.current_user_id()
+    public.effective_actor_id()
   );
 
   return v_trx_id;
@@ -2289,6 +2344,7 @@ grant select on public.log_entry to authenticated;
 revoke all on function public.set_updated_at() from public, anon;
 revoke all on function public.stamp_attribution() from public, anon;
 revoke all on function public.current_user_id() from public, anon;
+revoke all on function public.effective_actor_id() from public, anon;
 revoke all on function public.current_week_ending() from public, anon;
 revoke all on function public.is_approved() from public, anon;
 revoke all on function public.is_admin() from public, anon;
@@ -2337,6 +2393,7 @@ grant execute on function public.register(text, text, text, text) to anon;
 grant execute on function public.set_updated_at() to authenticated;
 grant execute on function public.stamp_attribution() to authenticated;
 grant execute on function public.current_user_id() to authenticated;
+grant execute on function public.effective_actor_id() to authenticated;
 grant execute on function public.current_week_ending() to authenticated;
 grant execute on function public.is_approved() to authenticated;
 grant execute on function public.is_admin() to authenticated;

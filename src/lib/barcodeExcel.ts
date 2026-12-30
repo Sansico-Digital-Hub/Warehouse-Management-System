@@ -1,5 +1,10 @@
 import * as XLSX from 'xlsx'
 import type { BarcodeDataInput } from './api'
+import {
+  BARCODE_EXCEL_EXTENSIONS,
+  MAX_BARCODE_EXCEL_BYTES,
+  validateExcelFile,
+} from './excelValidation'
 
 export interface ParsedBarcodeData {
   rows: BarcodeDataInput[]
@@ -37,6 +42,10 @@ export function downloadBarcodeTemplate(): void {
 }
 
 export async function parseBarcodeWorkbook(file: File): Promise<ParsedBarcodeData> {
+  validateExcelFile(file, {
+    maxBytes: MAX_BARCODE_EXCEL_BYTES,
+    allowedExtensions: BARCODE_EXCEL_EXTENSIONS,
+  })
   const buffer = await file.arrayBuffer()
   const workbook = XLSX.read(buffer, { type: 'array' })
   const sheetName = workbook.SheetNames[0]

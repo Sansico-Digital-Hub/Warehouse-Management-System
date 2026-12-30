@@ -1,0 +1,4 @@
+Label RTS (Label baru dengan keterangan RTS)
+Identification NIK (scan) isinya cuman NIK tapi kalo masuk database langsung buka data data lain
+NIK harus KAPITAL semua
+Data yang harus sama antar 1 page dengan page lain
