@@ -420,7 +420,7 @@ export function InventoryPage({ embedded = false }: InventoryPageProps = {}) {
 
   return (
     <div className="flex h-full w-full min-h-0 flex-col bg-slate-50 text-slate-900">
-      <header className="shrink-0 z-20 flex items-center justify-between gap-4 border-b border-slate-200 bg-white px-6 py-3 shadow-xs">
+      <header className="shrink-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-4 sm:px-6 py-3 shadow-xs">
         <div className="flex shrink-0 items-center gap-3">
           <h2 className="text-xl font-semibold text-slate-900">Inventory (INV)</h2>
           {!embedded && (

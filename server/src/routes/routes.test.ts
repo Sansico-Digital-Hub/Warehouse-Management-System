@@ -805,8 +805,9 @@ describe('API route integration & role matrix', () => {
     expect(limited.json().code).toBe('RATE_LIMITED')
   })
 
-  it('blocks staff from transaction and outbound endpoints while keeping pivot access', async () => {
+  it('blocks staff from IN/MOVE/OUT endpoints while keeping pivot, inventory, and throw access', async () => {
     const staffCookie = await cookieFor('staff')
+    const adminPcCookie = await cookieFor('admin-pc')
 
     const blockedUrls = [
       '/api/items/scan',
@@ -815,12 +816,9 @@ describe('API route integration & role matrix', () => {
       '/api/scan/submit',
       '/api/outbound/scan',
       '/api/outbound/scan-batch',
-      '/api/items/throw',
-      '/api/items/bulk-throw',
       '/api/locators',
       '/api/rpc/scan_item',
       '/api/rpc/relocate_item',
-      '/api/rpc/mark_item_throw',
       '/api/rpc/create_scan_pending',
       '/api/rpc/submit_scan',
       '/api/rpc/submit_out_scan',
@@ -843,6 +841,48 @@ describe('API route integration & role matrix', () => {
       headers: { cookie: staffCookie },
     })
     expect(pivotRes.statusCode).toBe(200)
+
+    const listingRes = await app.inject({
+      method: 'GET',
+      url: '/api/inventory/listing?scope=full&grouped=true',
+      headers: { cookie: staffCookie },
+    })
+    expect(listingRes.statusCode).toBe(200)
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ id: 'trx-throw-staff' }], rowCount: 1 })
+    const throwRes = await app.inject({
+      method: 'POST',
+      url: '/api/items/throw',
+      headers: { cookie: staffCookie },
+      payload: { itemId: TARGET_ID, note: 'ZONK' },
+    })
+    expect(throwRes.statusCode).toBe(200)
+
+    const bulkThrowRes = await app.inject({
+      method: 'POST',
+      url: '/api/items/bulk-throw',
+      headers: { cookie: staffCookie },
+      payload: { ids: [TARGET_ID], reason: 'ZONK' },
+    })
+    expect(bulkThrowRes.statusCode).toBe(200)
+
+    mockQuery.mockResolvedValueOnce({ rows: [{ result: 'trx-throw-rpc' }], rowCount: 1 })
+    const throwRpcRes = await app.inject({
+      method: 'POST',
+      url: '/api/rpc/mark_item_throw',
+      headers: { cookie: staffCookie },
+      payload: { p_item_id: TARGET_ID, p_note: 'ZONK' },
+    })
+    expect(throwRpcRes.statusCode).toBe(200)
+
+    const adminPcThrow = await app.inject({
+      method: 'POST',
+      url: '/api/items/throw',
+      headers: { cookie: adminPcCookie },
+      payload: { itemId: TARGET_ID, note: 'ZONK' },
+    })
+    expect(adminPcThrow.statusCode).toBe(403)
+    expect(adminPcThrow.json().code).toBe('FORBIDDEN')
 
     mockQuery.mockResolvedValueOnce({
       rows: [

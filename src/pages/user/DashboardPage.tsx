@@ -22,7 +22,9 @@ type DashboardTab = 'transactions' | 'scan-out' | 'pivot' | 'inventory' | 'profi
 
 function parseDashboardTab(value: string | null, staffOnlyTabs = false): DashboardTab {
   if (staffOnlyTabs) {
-    return value === 'profile' ? 'profile' : 'pivot'
+    if (value === 'inventory' || value === 'inv') return 'inventory'
+    if (value === 'profile') return 'profile'
+    return 'pivot'
   }
   if (value === 'scan-out' || value === 'out') return 'scan-out'
   if (value === 'pivot') return 'pivot'
@@ -66,7 +68,7 @@ export function DashboardPage() {
   }, [searchParams, setSearchParams, isStaff])
 
   useEffect(() => {
-    if (isStaff && activeTab !== 'pivot' && activeTab !== 'profile') {
+    if (isStaff && activeTab !== 'pivot' && activeTab !== 'inventory' && activeTab !== 'profile') {
       setActiveTab('pivot')
     }
   }, [isStaff, activeTab])
@@ -500,9 +502,9 @@ export function DashboardPage() {
         )}
 
         {/* ============================================================== */}
-        {/* INVENTORY (USER-DESKTOP ONLY)                                  */}
+        {/* INVENTORY (STAFF & USER-DESKTOP)                               */}
         {/* ============================================================== */}
-        {isDesktop && activeTab === 'inventory' && (
+        {(isDesktop || isStaff) && activeTab === 'inventory' && (
           <div className="flex h-full w-full min-h-0 animate-fadeIn">
             <InventoryPage embedded />
           </div>
@@ -809,7 +811,7 @@ export function DashboardPage() {
         className="fixed bottom-0 inset-x-0 bg-white border-t border-[#E2E8F0] z-30 px-2 py-1.5 shrink-0"
       >
         <div
-          className={`grid ${isStaff ? 'grid-cols-2 max-w-lg' : isDesktop ? 'grid-cols-5 max-w-2xl' : 'grid-cols-4 max-w-lg'} gap-1 mx-auto`}
+          className={`grid ${isStaff ? 'grid-cols-3 max-w-lg' : isDesktop ? 'grid-cols-5 max-w-2xl' : 'grid-cols-4 max-w-lg'} gap-1 mx-auto`}
         >
           {!isStaff && (
             <>
@@ -869,8 +871,8 @@ export function DashboardPage() {
             <span className="text-[11px] font-semibold">Pivot</span>
           </button>
 
-          {/* Tab 4: Inventory (user-desktop only) */}
-          {isDesktop && (
+          {/* Tab 4: Inventory (staff & user-desktop) */}
+          {(isDesktop || isStaff) && (
             <button
               type="button"
               onClick={() => setActiveTab('inventory')}

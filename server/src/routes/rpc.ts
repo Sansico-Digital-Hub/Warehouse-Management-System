@@ -43,7 +43,7 @@ const RPC_MAP: Record<string, RpcSpec> = {
     roles: TRANSACTION_ROLES,
   },
   get_inventory_listing: { args: [], mode: 'rows', roles: OPERATIONAL_ROLES },
-  mark_item_throw: { args: ['p_item_id', 'p_note'], mode: 'scalar', roles: TRANSACTION_ROLES },
+  mark_item_throw: { args: ['p_item_id', 'p_note'], mode: 'scalar', roles: OPERATIONAL_ROLES },
   get_log_rows: { args: ['p_from', 'p_to'], mode: 'rows', roles: OPERATIONAL_ROLES },
   get_monitoring_events: { args: ['p_from', 'p_to'], mode: 'rows', roles: OPERATIONAL_ROLES },
   create_print_labels: {

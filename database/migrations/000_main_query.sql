@@ -1945,9 +1945,9 @@ begin
     from public.profiles p
     where p.id = public.current_user_id()
       and p.approved = true
-      and p.role in ('user-desktop', 'admin', 'super-admin')
+      and p.role in ('staff', 'user-desktop', 'admin', 'super-admin')
   ) then
-    raise exception 'Only user-desktop and admins can perform THROW';
+    raise exception 'Only approved operational users can perform THROW';
   end if;
 
   select p.nik, p.name into v_user_nik, v_user_name

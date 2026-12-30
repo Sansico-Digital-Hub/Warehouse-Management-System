@@ -638,7 +638,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return reply.code(204).send()
   })
 
-  app.post('/api/items/throw', { preHandler: requireTransactionAccess }, async (request) => {
+  app.post('/api/items/throw', { preHandler: requireOperational }, async (request) => {
     const body = markThrowSchema.parse(request.body)
     const user = authUser(request)
     const actorUserId = await resolveActorUserId(user, body.operatorNik)
@@ -654,7 +654,7 @@ export async function itemRoutes(app: FastifyInstance): Promise<void> {
     return rows[0]?.id ?? null
   })
 
-  app.post('/api/items/bulk-throw', { preHandler: requireTransactionAccess }, async (request) => {
+  app.post('/api/items/bulk-throw', { preHandler: requireOperational }, async (request) => {
     const body = bulkThrowSchema.parse(request.body)
     const user = authUser(request)
     const actorUserId = await resolveActorUserId(user, body.operatorNik)
