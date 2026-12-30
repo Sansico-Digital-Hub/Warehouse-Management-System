@@ -32,11 +32,18 @@ interface DesktopOperatorPopupProps {
   onSubmit: () => void
 }
 
-const POPUP_WIDTH = 300
-const POPUP_MAX_HEIGHT = 340
+const POPUP_WIDTH = 340
+const POPUP_MAX_HEIGHT = 380
 const VIEWPORT_MARGIN = 8
 const INITIAL_RIGHT = 16
 const INITIAL_BOTTOM = 84
+
+const MODE_KET_LABEL: Record<DesktopOperatorMode, string> = {
+  in: 'IN',
+  move: 'MOVE',
+  out: 'OUT',
+  throw: 'THROW',
+}
 
 function clampPosition(x: number, y: number, width = POPUP_WIDTH, height = POPUP_MAX_HEIGHT) {
   const maxX = Math.max(VIEWPORT_MARGIN, window.innerWidth - width - VIEWPORT_MARGIN)
@@ -248,6 +255,12 @@ export function DesktopOperatorPopup({
     )
   }
 
+  const hasItems = items.length > 0 && !submitDisabled && !isSubmitting
+  const ketLabel = MODE_KET_LABEL[mode]
+  const rowGridClass = canRemoveItems
+    ? 'grid grid-cols-[1fr_52px_60px_24px] items-center gap-2'
+    : 'grid grid-cols-[1fr_56px_64px] items-center gap-2'
+
   return (
     <div
       ref={popupRef}
@@ -257,7 +270,7 @@ export function DesktopOperatorPopup({
         width: `${POPUP_WIDTH}px`,
         maxHeight: `${POPUP_MAX_HEIGHT}px`,
       }}
-      className="fixed z-40 flex flex-col overflow-hidden rounded-xl border border-slate-300 bg-white shadow-2xl"
+      className="fixed z-40 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl"
     >
       {/* Fixed draggable header */}
       <div
@@ -265,72 +278,74 @@ export function DesktopOperatorPopup({
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
         onPointerCancel={handlePointerUp}
-        className="flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-slate-200 bg-slate-900 px-3 py-2 text-white select-none active:cursor-grabbing touch-none"
+        className="flex shrink-0 cursor-grab items-center justify-between gap-2 border-b border-slate-200/80 bg-[#E8EEF6] px-4 py-3 select-none active:cursor-grabbing touch-none"
       >
-        <div className="flex min-w-0 items-center gap-1.5">
-          <span className="material-symbols-outlined text-base text-slate-300 shrink-0">
-            drag_indicator
-          </span>
-          <span className="shrink-0 rounded bg-[#2563EB] px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
-            {mode}
-          </span>
-          <span
-            title={`${operator.nik} · ${operator.name}`}
-            className="truncate font-mono text-[11px] font-semibold text-slate-100"
-          >
-            {operator.nik} · {operator.name}
-          </span>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className="rounded-full bg-white/15 px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums text-white">
-            {items.length}
-          </span>
-          <button
-            type="button"
-            onClick={onCloseSession}
-            aria-label="Close queue"
-            className="flex h-6 w-6 items-center justify-center rounded text-slate-300 hover:bg-white/15 hover:text-white"
-          >
-            <span className="material-symbols-outlined text-base">close</span>
-          </button>
-        </div>
+        <span
+          title={`${operator.nik} · ${operator.name}`}
+          className="min-w-0 truncate text-sm font-bold uppercase tracking-wide text-[#1D4ED8]"
+        >
+          {operator.name}
+        </span>
+        <button
+          type="button"
+          onClick={onCloseSession}
+          aria-label="Close queue"
+          className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-slate-400 transition-colors hover:bg-slate-200/60 hover:text-slate-700"
+        >
+          <span className="material-symbols-outlined text-lg">close</span>
+        </button>
       </div>
 
       {/* Fixed queue column header */}
-      <div className="flex shrink-0 items-center justify-between border-b border-slate-200 bg-slate-100 px-3 py-1.5 text-[10px] font-bold uppercase tracking-wide text-slate-600">
-        <span>Part Number</span>
-        <span>Qty</span>
+      <div
+        className={`shrink-0 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5 text-[11px] font-bold uppercase tracking-wide text-slate-600 ${rowGridClass}`}
+      >
+        <span>PART NUMBER</span>
+        <span className="text-center">QTY</span>
+        <span className="text-center">KET</span>
+        {canRemoveItems && <span aria-hidden="true" />}
       </div>
 
       {/* Scrollable queue data rows */}
-      <div className="flex-1 min-h-0 overflow-y-auto bg-white">
+      <div className="flex flex-1 min-h-[180px] flex-col overflow-y-auto bg-white">
         {items.length === 0 ? (
-          <div className="px-3 py-6 text-center text-xs text-slate-400">0</div>
+          <div className="flex flex-1 flex-col items-center justify-center px-4 py-8 text-center">
+            <div className="flex h-11 w-11 items-center justify-center rounded-xl border border-dashed border-slate-300 bg-slate-50/70 text-slate-400">
+              <span className="material-symbols-outlined text-xl">qr_code_2</span>
+            </div>
+            <p className="mt-2.5 text-xs font-bold text-slate-900">
+              Belum ada item di-scan
+            </p>
+          </div>
         ) : (
           <ul className="divide-y divide-slate-100">
             {items.map((row) => (
               <li
                 key={row.id}
-                className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-slate-50"
+                className={`px-4 py-2.5 text-xs hover:bg-slate-50 ${rowGridClass}`}
               >
-                <span className="min-w-0 flex-1 truncate font-mono font-bold text-slate-900">
+                <span
+                  title={row.part}
+                  className="min-w-0 truncate font-mono font-bold text-slate-900"
+                >
                   {row.part}
                 </span>
-                <div className="flex shrink-0 items-center gap-1.5">
-                  <span className="font-mono font-semibold tabular-nums text-[#1E3A8A]">
-                    {formatNumber(row.qty)}
-                  </span>
-                  {canRemoveItems && onRemoveItem && (
-                    <button
-                      type="button"
-                      onClick={() => onRemoveItem(row.id)}
-                      aria-label={`Remove ${row.part}`}
-                      className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
-                    >
-                      <span className="material-symbols-outlined text-sm">close</span>
-                    </button>
-                  )}
-                </div>
+                <span className="text-center font-mono font-semibold tabular-nums text-slate-800">
+                  {formatNumber(row.qty)}
+                </span>
+                <span className="text-center font-mono text-[11px] font-bold uppercase text-slate-700">
+                  {ketLabel}
+                </span>
+                {canRemoveItems && onRemoveItem ? (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveItem(row.id)}
+                    aria-label={`Remove ${row.part}`}
+                    className="flex h-5 w-5 items-center justify-center rounded text-slate-400 hover:bg-red-50 hover:text-red-600"
+                  >
+                    <span className="material-symbols-outlined text-sm">close</span>
+                  </button>
+                ) : null}
               </li>
             ))}
           </ul>
@@ -338,20 +353,24 @@ export function DesktopOperatorPopup({
       </div>
 
       {submitError && (
-        <div className="shrink-0 border-t border-red-200 bg-red-50 px-3 py-1.5 text-[11px] font-semibold text-red-700 truncate">
+        <div className="shrink-0 truncate border-t border-red-200 bg-red-50 px-4 py-1.5 text-[11px] font-semibold text-red-700">
           {submitError}
         </div>
       )}
 
       {/* Fixed bottom submit button */}
-      <div className="shrink-0 border-t border-slate-200 bg-slate-50 p-2">
+      <div className="shrink-0 border-t border-slate-100 bg-white px-4 py-3">
         <button
           type="button"
           onClick={onSubmit}
           disabled={isSubmitting || submitDisabled || items.length === 0}
-          className="h-9 w-full rounded-lg bg-[#1E3A8A] text-xs font-bold uppercase tracking-wide text-white hover:bg-blue-700 disabled:opacity-50"
+          className={`h-11 w-full rounded-xl text-xs font-bold uppercase tracking-wider transition-colors ${
+            hasItems
+              ? 'bg-[#2563EB] text-white shadow-xs hover:bg-[#1D4ED8]'
+              : 'cursor-not-allowed bg-[#E5E9F0] text-[#94A3B8]'
+          }`}
         >
-          {isSubmitting ? 'Submitting...' : 'Submit'}
+          {isSubmitting ? 'SUBMITTING...' : 'SUBMIT'}
         </button>
       </div>
     </div>
