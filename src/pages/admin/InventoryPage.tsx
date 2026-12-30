@@ -460,7 +460,7 @@ export function InventoryPage({ embedded = false }: InventoryPageProps = {}) {
             </button>
           </div>
           <div className="flex h-12 shrink-0 items-center gap-2 rounded-md border border-blue-200 bg-blue-50/60 px-3.5">
-            <span className="font-mono text-[11px] font-semibold text-[#1E3A8A]">SUM(Qty)</span>
+            <span className="font-mono text-[11px] font-semibold text-[#1E3A8A]">Quantity</span>
             <span className="font-mono text-sm font-semibold tabular-nums text-[#1E3A8A]">
               {formatNumber(totals.total_qty)}
             </span>
@@ -472,7 +472,7 @@ export function InventoryPage({ embedded = false }: InventoryPageProps = {}) {
             className="flex h-12 shrink-0 items-center gap-2 rounded-md bg-red-600 px-4 text-sm font-semibold text-white hover:bg-red-700 disabled:opacity-50"
           >
             <span className="material-symbols-outlined text-lg">delete_forever</span>
-            <span>THROW ({selectedIds.size})</span>
+            <span>THROW</span>
           </button>
           <button
             type="button"
@@ -480,7 +480,7 @@ export function InventoryPage({ embedded = false }: InventoryPageProps = {}) {
             className="flex h-12 shrink-0 items-center gap-2 rounded-md bg-[#1E3A8A] px-4 text-sm font-semibold text-white hover:bg-blue-700"
           >
             <span className="material-symbols-outlined text-lg">table_view</span>
-            <span>Download Excel (.xlsx)</span>
+            <span>Download Excel</span>
           </button>
         </div>
       </header>
@@ -892,7 +892,7 @@ export function InventoryPage({ embedded = false }: InventoryPageProps = {}) {
                 disabled={isSubmitting || !throwReason.trim()}
                 className="h-12 rounded-md border border-red-600 bg-white px-5 text-sm font-semibold text-red-600 hover:bg-red-600 hover:text-white disabled:opacity-50"
               >
-                {isSubmitting ? 'Processing...' : `THROW (${selectedRows.length} item(s))`}
+                {isSubmitting ? 'Processing...' : 'THROW'}
               </button>
             </div>
           </div>

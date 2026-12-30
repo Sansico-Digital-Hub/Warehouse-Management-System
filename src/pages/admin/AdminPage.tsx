@@ -4,8 +4,10 @@ import {
   ActivityTrend,
 } from '../../components/MonitoringCharts'
 import {
+  getInventoryTotals,
   getLocatorSummaries,
   getMonitoringEvents,
+  type InventoryTotals,
   type LocatorSummary,
   type MonitoringEventRow,
 } from '../../lib/api'
@@ -35,6 +37,7 @@ const defaultFrom = toISODate(new Date(Date.now() - 6 * 24 * 60 * 60 * 1000))
 export function AdminPage() {
   // Data states
   const [locators, setLocators] = useState<LocatorSummary[]>([])
+  const [inventoryTotals, setInventoryTotals] = useState<InventoryTotals | null>(null)
   const [monitoringEvents, setMonitoringEvents] = useState<MonitoringEventRow[]>([])
   const [loadingMonitoring, setLoadingMonitoring] = useState(true)
   const [hasLoadedMonitoring, setHasLoadedMonitoring] = useState(false)
@@ -74,8 +77,12 @@ export function AdminPage() {
   // Load all locator summaries (initial load)
   const loadData = useCallback(async () => {
     try {
-      const locSummary = await getLocatorSummaries()
+      const [locSummary, invTotals] = await Promise.all([
+        getLocatorSummaries(),
+        getInventoryTotals(),
+      ])
       setLocators(locSummary)
+      setInventoryTotals(invTotals)
       updateSyncTimestamp()
     } catch (err: unknown) {
       console.error('Failed to load data:', err)
@@ -90,8 +97,12 @@ export function AdminPage() {
   // Lightweight refresh used by polling: summary only, no full item list.
   const refreshSummaries = useCallback(async () => {
     try {
-      const locSummary = await getLocatorSummaries()
+      const [locSummary, invTotals] = await Promise.all([
+        getLocatorSummaries(),
+        getInventoryTotals(),
+      ])
       setLocators(locSummary)
+      setInventoryTotals(invTotals)
       updateSyncTimestamp()
     } catch (err: unknown) {
       console.error('Failed to refresh locator summaries:', err)
@@ -151,10 +162,10 @@ export function AdminPage() {
     return {
       totalLocators: locators.length,
       totalItems,
-      totalQty,
+      totalQty: inventoryTotals ? inventoryTotals.total_qty : totalQty,
       expiredCount,
     }
-  }, [locators])
+  }, [locators, inventoryTotals])
 
   const filteredEvents = useMemo(() => {
     if (shiftFilter === 'all') return monitoringEvents
